@@ -1,0 +1,46 @@
+name: Build Minecraft 1.21.1
+on:
+  push:
+    branches: [feat/creative-backpack-core]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build ${{ matrix.loader }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        loader: [fabric, forge, neoforge]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+      - name: Verify shared inventory
+        run: bash scripts/test-core.sh
+      - name: Compile and package
+        run: gradle --no-daemon --stacktrace -p "${{ matrix.loader }}" build
+      - name: Upload mod jars
+        uses: actions/upload-artifact@v4
+        with:
+          name: creative-backpack-${{ matrix.loader }}-1.21.1
+          path: |
+            ${{ matrix.loader }}/build/libs/*.jar
+            !${{ matrix.loader }}/build/libs/*-sources.jar
+            !${{ matrix.loader }}/build/libs/*-dev.jar
+          if-no-files-found: error
