@@ -268,10 +268,23 @@ public final class BackpackStorageTest {
         var dispatcher = new com.mojang.brigadier.CommandDispatcher<net.minecraft.commands.CommandSourceStack>();
         BackpackCommands.register(dispatcher, net.minecraft.commands.CommandBuildContext.simple(registries,
             net.minecraft.world.flag.FeatureFlags.DEFAULT_FLAGS));
-        var root = dispatcher.getRoot().getChild("creativebackpack");
-        check(root != null && root.getChildren().size() >= 14
-            && root.getChild("delete").getChild("bag").getChild("confirm").getCommand() != null,
-            "command tree registers, with an explicit archive confirmation");
+        var root = dispatcher.getRoot();
+        var thirdParty = dispatcher.register(net.minecraft.commands.Commands.literal("list").executes(context -> 77));
+        check(root.getChild("creative_backpack:delete").getChild("bag").getChild("confirm").getCommand() != null,
+            "namespaced command tree registers, with an explicit archive confirmation");
+        check(root.getChild("create") == null, "aliases are delayed until live registration");
+        BackpackCommands.registerAliases(dispatcher);
+        check(root.getChild("list") == thirdParty && root.getChild("creative_backpack:list") != thirdParty,
+            "a short command from another registrar is not overridden");
+        check(root.getChild("create").getCommand() == root.getChild("creative_backpack:create").getCommand(),
+            "an unclaimed short alias has the same implementation");
+        check(root.getChild("creativebackpack").getChild("create").getCommand() == root.getChild("create").getCommand(),
+            "the previous grouped syntax still works");
+        var basic = new net.minecraft.commands.CommandSourceStack(net.minecraft.commands.CommandSource.NULL,
+            net.minecraft.world.phys.Vec3.ZERO, net.minecraft.world.phys.Vec2.ZERO, null, 0,
+            "test", net.minecraft.network.chat.Component.literal("test"), null, null);
+        check(!root.getChild("create").canUse(basic) && !root.getChild("creative_backpack:create").canUse(basic)
+            && !root.getChild("creativebackpack").canUse(basic), "aliases keep the operator permission check");
         System.out.println("BackpackView: deduplication, read-only stock, live withdrawal plans, ACL and commands passed");
     }
 

@@ -10,6 +10,8 @@ import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.context.CommandContext;
+import com.mojang.brigadier.builder.LiteralArgumentBuilder;
+import com.mojang.brigadier.tree.CommandNode;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import com.mojang.brigadier.exceptions.DynamicCommandExceptionType;
 import io.github.harryhello.creativebackpack.api.BackpackAccess;
@@ -29,11 +31,14 @@ public final class BackpackCommands {
     private static final DynamicCommandExceptionType ERROR =
         new DynamicCommandExceptionType(message -> Component.literal(String.valueOf(message)));
     private static final int PAGE_SIZE = 12;
+    private static final String NAMESPACE = "creative_backpack:";
+    private static final List<String> COMMAND_NAMES = List.of("list", "create", "inspect", "count", "add", "remove", "set",
+        "rename", "clearname", "delete", "restore", "grant", "revoke", "permissions", "view");
 
     private BackpackCommands() {}
 
     public static void register(CommandDispatcher<CommandSourceStack> dispatcher, CommandBuildContext build) {
-        var root = literal("creativebackpack").requires(source -> source.hasPermission(net.minecraft.commands.Commands.LEVEL_ADMINS));
+        var root = literal("creativebackpack");
         root.then(literal("list").executes(c -> list(c, 1))
             .then(argument("page", IntegerArgumentType.integer(1)).executes(c -> list(c, IntegerArgumentType.getInteger(c, "page")))));
         root.then(literal("create").executes(c -> create(c, ""))
@@ -64,7 +69,35 @@ public final class BackpackCommands {
         root.then(literal("permissions").then(argument("bag", StringArgumentType.word()).executes(c -> permissions(c, 1))
             .then(argument("page", IntegerArgumentType.integer(1)).executes(c -> permissions(c, IntegerArgumentType.getInteger(c, "page"))))));
         root.then(literal("view").then(argument("sources", StringArgumentType.greedyString()).executes(BackpackCommands::view)));
-        dispatcher.register(root);
+        for (var node : root.build().getChildren())
+            dispatcher.register(named(NAMESPACE + node.getName(), node));
+    }
+
+    /** Call only for a live server command dispatcher, after loader registration has finished. */
+    public static void registerAliases(CommandDispatcher<CommandSourceStack> dispatcher) {
+        var tree = dispatcher.getRoot();
+        // Presence of our namespaced tree is also a check for non-game dispatchers.
+        if (tree.getChild(NAMESPACE + "create") == null) return;
+        boolean needsLegacy = tree.getChild("creativebackpack") == null;
+        var legacy = literal("creativebackpack").requires(BackpackCommands::admin);
+        for (var name : COMMAND_NAMES) {
+            var target = tree.getChild(NAMESPACE + name);
+            if (target == null) continue;
+            if (tree.getChild(name) == null) dispatcher.register(named(name, target));
+            if (needsLegacy) legacy.then(named(name, target));
+        }
+        if (needsLegacy) dispatcher.register(legacy);
+    }
+
+    private static LiteralArgumentBuilder<CommandSourceStack> named(String name, CommandNode<CommandSourceStack> target) {
+        var command = literal(name).requires(BackpackCommands::admin);
+        if (target.getCommand() != null) command.executes(target.getCommand());
+        for (var child : target.getChildren()) command.then(child);
+        return command;
+    }
+
+    private static boolean admin(CommandSourceStack source) {
+        return source.hasPermission(net.minecraft.commands.Commands.LEVEL_ADMINS);
     }
 
     private static MinecraftServer server(CommandContext<CommandSourceStack> c) { return c.getSource().getServer(); }

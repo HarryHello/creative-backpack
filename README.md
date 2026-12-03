@@ -145,25 +145,30 @@ Access is rechecked at each request and periodically while open. A view is not
 used as an aggregate source by recipe books, automatic pickup or item
 transport. Cross-bag changes are not an atomic disk commit across NBT files.
 
-Operator commands require permission level 3. A shared bag is addressed by
-its UUID; a personal bag uses `player-<uuid>`. Commands:
+Operator commands require permission level 3. Use a direct namespaced command,
+such as `/creative_backpack:create Public`. An unclaimed short name such as
+`/create` is also available after other mods have registered their commands.
+An existing name like `/list` is never replaced. The old `/creativebackpack create`
+syntax remains as a compatibility alias when that root is free. A shared bag
+is addressed by its UUID; a personal bag uses `player-<uuid>`.
 
-- `/creativebackpack list [page]`, `inspect <bag> [page]`, `count <bag> <item>`
-- `/creativebackpack create [name]`, `rename <bag> <name>`, `clearname <bag>`
-- `/creativebackpack add|remove|set <bag> <item> <amount>` (vanilla item
-  argument, including data components; remove refuses an insufficient count)
-- `/creativebackpack delete <bag> confirm`, `restore <bag>` (archive and
-  restore; the ID, ACL and contents are preserved)
-- `/creativebackpack grant <bag> <player> read|insert|extract|both`,
+- `list [page]`, `inspect <bag> [page]`, `count <bag> <item>`
+- `create [name]`, `rename <bag> <name>`, `clearname <bag>`
+- `add|remove|set <bag> <item> <amount>` (vanilla item argument, including
+  data components; remove refuses an insufficient count)
+- `delete <bag> confirm`, `restore <bag>` (archive and restore; the ID,
+  ACL and contents are preserved)
+- `grant <bag> <player> read|insert|extract|both`,
   `revoke <bag> <player>`, `permissions <bag> [page]`
-- `/creativebackpack view <source> [source ...]`: for an in-game survival
-  operator, opens a view that honors the operator's actual stored permissions.
-  Use `personal` for your own bag. The first source is the default deposit target
-  if it allows insertion.
+- `view <source> [source ...]`: for an in-game survival operator, opens a
+  view that honors the operator's stored permissions. Use `personal` for
+  your own bag. The first source is the default deposit target if it allows insertion.
 
-For example, create a bag named Public, copy its UUID, use `add <uuid>
-minecraft:stone 60`, grant yourself `both`, then use `view personal <uuid>`.
-Prefix each command above with `/creativebackpack`. ACL grants are opt-in for
+For example, use `/creative_backpack:create Public`, then use the returned UUID
+in `/creative_backpack:add <uuid> minecraft:stone 60`,
+`/creative_backpack:grant <uuid> @s both`, and
+`/creative_backpack:view personal <uuid>`.
+ACL grants are opt-in for
 add-ons: use `BackpackAccess.storedPermission(player, id)` in your source
 callback, in addition to your own live possession/block/side checks.
 They do not override the permissions of other independently defined entry points.
