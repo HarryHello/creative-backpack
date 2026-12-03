@@ -17,7 +17,8 @@ creative deletion slot. They share the real survival cursor.
   left-click stores the carried stack, right-click stores one. Shift-click a
   quickbar item in a catalog tab as a shortcut. Storage indexes the actual item,
   regardless of which catalog cell is clicked.
-- Zero-stock entries are dimmed; nonzero counts appear at the lower right.
+- Zero-stock item icons are translucent without altering the slot background;
+  nonzero counts appear at the lower right.
   Hover over an item for its exact count. Mod-added tabs populate automatically;
   page arrows appear if they do not fit. The saved-hotbar tab is a finite-stock
   preview, not a creative save/load or item-copy shortcut.

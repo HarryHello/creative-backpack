@@ -32,6 +32,7 @@ public final class BackpackScreen extends InventoryScreen {
     private static final int SEARCH_CELL = 6, INVENTORY_CELL = 13;
     private static final String SPRITES = "container/creative_inventory/";
     private final Consumer<Action> send;
+    private final FadedItemLayer fadedItems = new FadedItemLayer();
     private final Map<StackKey, BigInteger> counts = new LinkedHashMap<>();
     private final List<CreativeModeTab[]> pages = new ArrayList<>();
     private List<CreativeModeTab> groups = List.of();
@@ -64,6 +65,11 @@ public final class BackpackScreen extends InventoryScreen {
         search.setValue(previous);
         search.setResponder(ignored -> rebuild(true));
         rebuild(false);
+    }
+
+    @Override public void removed() {
+        fadedItems.close();
+        super.removed();
     }
 
     @Override public void containerTick() {
@@ -255,6 +261,7 @@ public final class BackpackScreen extends InventoryScreen {
         renderBackground(gui, mx, my, tick);
         if (isSearch()) search.render(gui, mx, my, tick);
         int left = panelX(), top = panelY();
+        renderFadedCatalogItems(gui, left, top);
         ItemStack hovered = ItemStack.EMPTY;
         BigInteger hoveredCount = null;
         for (int i = 0; i < COLS * ROWS; i++) {
@@ -264,15 +271,14 @@ public final class BackpackScreen extends InventoryScreen {
             if (key != null) {
                 var stack = key.stack(1);
                 BigInteger count = counts.getOrDefault(key, BigInteger.ZERO);
-                gui.renderItem(stack, x, y);
-                gui.pose().pushPose();
-                gui.pose().translate(0f, 0f, 220f);
-                if (count.signum() == 0) gui.fill(x, y, x + 16, y + 16, 0x88969696);
-                else {
+                if (count.signum() > 0) {
+                    gui.renderItem(stack, x, y);
+                    gui.pose().pushPose();
+                    gui.pose().translate(0f, 0f, 220f);
                     String number = compact(count);
                     gui.drawString(font, number, x + 17 - font.width(number), y + 9, 0xffffffff);
+                    gui.pose().popPose();
                 }
-                gui.pose().popPose();
                 if (hit) { hovered = stack; hoveredCount = count; }
             }
             if (hit) renderSlotHighlight(gui, x, y, 0);
@@ -304,6 +310,23 @@ public final class BackpackScreen extends InventoryScreen {
                 info.add(Component.translatable("creative_backpack.stored", hoveredCount.toString()));
                 gui.renderTooltip(font, info, hovered.getTooltipImage(), mx, my);
             }
+        }
+    }
+
+    private void renderFadedCatalogItems(GuiGraphics gui, int left, int top) {
+        int x = left + GRID_X, y = top + GRID_Y;
+        for (int i = 0; i < COLS * ROWS; i++) {
+            var entry = catalogEntry(i);
+            if (entry == null || counts.containsKey(entry)) continue;
+            fadedItems.render(gui, x - 3, y - 3, COLS * SLOT + 6, ROWS * SLOT + 6, () -> {
+                for (int cell = 0; cell < COLS * ROWS; cell++) {
+                    var key = catalogEntry(cell);
+                    if (key != null && !counts.containsKey(key)) {
+                        gui.renderItem(key.stack(1), x + cell % COLS * SLOT, y + cell / COLS * SLOT);
+                    }
+                }
+            });
+            return;
         }
     }
 
