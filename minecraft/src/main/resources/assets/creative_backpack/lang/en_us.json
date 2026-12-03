@@ -15,5 +15,9 @@
   "creative_backpack.settings.auto.off": "Automatic pickup: OFF",
   "creative_backpack.settings.auto.on": "Automatic pickup: ON",
   "creative_backpack.settings.auto.locked": "Automatic pickup: locked by server",
-  "creative_backpack.settings.auto.unknown": "Automatic pickup: join a world"
+  "creative_backpack.settings.auto.unknown": "Automatic pickup: join a world",
+  "creative_backpack.settings.recipe.off": "Recipe book uses backpack: OFF",
+  "creative_backpack.settings.recipe.on": "Recipe book uses backpack: ON",
+  "creative_backpack.settings.recipe.locked": "Recipe book: disabled by server",
+  "creative_backpack.settings.recipe.unknown": "Recipe book: join a world"
 }

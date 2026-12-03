@@ -76,6 +76,23 @@ add-on registers a `BackpackAccess.registerAutoPickupProvider(id, guard)`
 predicate. Upgrade ownership/lifecycle is the add-on's responsibility. The
 global off setting cannot be overridden by providers or by client preferences.
 
+## Recipe-book materials
+
+When enabled, the recipe book on the survival inventory, workbench, furnace,
+blast furnace, and smoker counts ordinary materials from the authorized bag.
+The open backpack panel determines the bag; without a panel, direct access
+to the personal bag must be allowed. The client receives bounded item counts,
+not a list of item stacks or individual gear. The first version fills only an
+**empty recipe-input grid** and leaves an occupied grid to vanilla. Modified
+gear is never automatically taken from storage.
+
+The server checks the same unlocked recipe, current menu/bag and slot capacity
+before moving anything. It uses the vanilla ingredient matcher, takes ordinary
+materials at hand first, and uses the bag for missing items. Result collection
+and recipe remainders are still vanilla. Pack owners can set `allowRecipeBook=false`
+in the server policy; players can also turn off recipe inputs in the Fabric
+Mod Menu settings when permitted.
+
 ## Storage and add-on entry points
 
 The B key opens a personal bag keyed by the player's UUID. Each bag saves to

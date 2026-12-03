@@ -15,11 +15,13 @@ import com.mojang.logging.LogUtils;
 /** Operator/pack configuration; this policy is never changed through a client packet. */
 public final class BackpackPolicy {
     private static volatile boolean directAccess = true;
+    private static volatile boolean recipeBook = true;
     private enum AutoMode { OFF, PLAYER, MANAGED }
     private static volatile AutoMode autoMode = AutoMode.PLAYER;
     private static final Map<ResourceLocation, Predicate<ServerPlayer>> AUTO_PROVIDERS = new ConcurrentHashMap<>();
     private BackpackPolicy() {}
     public static boolean allowsDirectAccess() { return directAccess; }
+    public static boolean allowsRecipeBook() { return recipeBook; }
 
     public static boolean allowsAutoPickup(ServerPlayer player) {
         if (autoMode == AutoMode.PLAYER) return true;
@@ -40,14 +42,16 @@ public final class BackpackPolicy {
         try {
             Files.createDirectories(configDirectory);
             if (Files.notExists(path)) {
-                Files.writeString(path, "# Server-side pack policy. Restart after editing.\nallowDirectAccess=true\n# off, player or managed\nautoPickup=player\n");
+                Files.writeString(path, "# Server-side pack policy. Restart after editing.\nallowDirectAccess=true\n# off, player or managed\nautoPickup=player\nallowRecipeBook=true\n");
             }
             var properties = new Properties();
             try (var in = Files.newBufferedReader(path)) { properties.load(in); }
             directAccess = "true".equalsIgnoreCase(properties.getProperty("allowDirectAccess", "true").trim());
+            recipeBook = "true".equalsIgnoreCase(properties.getProperty("allowRecipeBook", "true").trim());
             autoMode = AutoMode.valueOf(properties.getProperty("autoPickup", "player").strip().toUpperCase(Locale.ROOT));
         } catch (IOException | RuntimeException ex) {
             directAccess = false;
+            recipeBook = false;
             autoMode = AutoMode.OFF;
             LogUtils.getLogger().error("Creative Backpack: cannot read {}; direct access disabled", path, ex);
         }

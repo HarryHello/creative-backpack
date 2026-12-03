@@ -42,6 +42,15 @@ final class BackpackStorage extends SavedData {
     private final List<CompoundTag> unresolved = new ArrayList<>();
 
     private boolean autoPickup;
+    private boolean recipeInputsOff;
+
+    boolean recipeInputsEnabled() { return !recipeInputsOff; }
+    void recipeInputsEnabled(boolean enabled) {
+        if (recipeInputsOff == enabled) {
+            recipeInputsOff = !enabled;
+            setDirty();
+        }
+    }
 
     boolean autoPickup() { return autoPickup; }
     void autoPickup(boolean value) {
@@ -110,6 +119,7 @@ final class BackpackStorage extends SavedData {
         if (tag.getInt("schema") != 1) throw new IllegalArgumentException("Unknown Creative Backpack shard schema");
         var bag = new BackpackStorage();
         bag.autoPickup = tag.getBoolean("autoPickup");
+        bag.recipeInputsOff = tag.getBoolean("recipeInputsOff");
         for (Tag raw : entryList(tag)) {
             if (!(raw instanceof CompoundTag entry)) throw new IllegalArgumentException("Invalid backpack entry");
             bag.readEntry(entry, registries);
@@ -148,6 +158,7 @@ final class BackpackStorage extends SavedData {
         });
         tag.putInt("schema", 1);
         tag.putBoolean("autoPickup", autoPickup);
+        tag.putBoolean("recipeInputsOff", recipeInputsOff);
         tag.put("entries", entries);
         return tag;
     }

@@ -15,5 +15,9 @@
   "creative_backpack.settings.auto.off": "自动收纳：关",
   "creative_backpack.settings.auto.on": "自动收纳：开",
   "creative_backpack.settings.auto.locked": "自动收纳：服务端未授权",
-  "creative_backpack.settings.auto.unknown": "自动收纳：请先进入世界"
+  "creative_backpack.settings.auto.unknown": "自动收纳：请先进入世界",
+  "creative_backpack.settings.recipe.off": "合成书使用背包：关",
+  "creative_backpack.settings.recipe.on": "合成书使用背包：开",
+  "creative_backpack.settings.recipe.locked": "合成书取料：服务端禁用",
+  "creative_backpack.settings.recipe.unknown": "合成书取料：请先进入世界"
 }

@@ -120,6 +120,27 @@ public final class BackpackStorageTest {
         Files.writeString(rules, "autoPickup=off\n");
         BackpackPolicy.load(config);
         check(!BackpackPolicy.allowsAutoPickup(null), "pack off overrides an upgrade");
+        var available = new net.minecraft.world.entity.player.StackedContents();
+        available.accountStack(new ItemStack(Items.STICK));
+        var ingredients = net.minecraft.core.NonNullList.of(net.minecraft.world.item.crafting.Ingredient.EMPTY,
+            net.minecraft.world.item.crafting.Ingredient.of(Items.STICK), net.minecraft.world.item.crafting.Ingredient.of(Items.STONE));
+        var recipe = new net.minecraft.world.item.crafting.ShapelessRecipe("", net.minecraft.world.item.crafting.CraftingBookCategory.MISC,
+            new ItemStack(Items.STONE_SHOVEL), ingredients);
+        check(!available.canCraft(recipe, null), "inventory alone does not meet the recipe");
+        var budgetBag = new BackpackStorage();
+        budgetBag.ledger().deposit(stone, BigInteger.TEN.pow(20));
+        var usedItem = new StackKey(used);
+        budgetBag.ledger().deposit(usedItem, BigInteger.ONE);
+        var budget = BackpackRecipes.materialBudget(budgetBag.ledger());
+        check(budget.size() == 1 && budget.values().iterator().next() == 576,
+            "recipe budget saturates large stock and excludes modified items");
+        BackpackRecipes.addBudget(available, budget);
+        check(available.canCraft(recipe, null), "the same vanilla recipe matcher now sees backpack material");
+        check(!available.canCraft(recipe, null, 2), "shared ingredient availability is not overstated");
+        check(budgetBag.ledger().count(stone).equals(BigInteger.TEN.pow(20)), "preview never debits the bag");
+        Files.writeString(rules, "allowRecipeBook=false\n");
+        BackpackPolicy.load(config);
+        check(!BackpackPolicy.allowsRecipeBook(), "pack owner can disable recipe integration");
         System.out.println("BackpackStorage: legacy isolation, exact counts, dirty writes and restart checks passed");
     }
 

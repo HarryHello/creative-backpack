@@ -3,6 +3,14 @@
   "minVersion": "0.8",
   "compatibilityLevel": "JAVA_21",
   "package": "io.github.harryhello.creativebackpack.mixin",
-  "mixins": ["ItemEntityPickupMixin"],
-  "injectors": { "defaultRequire": 0 }
+  "mixins": [
+    "ItemEntityPickupMixin",
+    "ServerPlaceRecipeMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 0
+  },
+  "client": [
+    "RecipeBookComponentMixin"
+  ]
 }

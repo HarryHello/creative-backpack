@@ -18,7 +18,7 @@ public final class BackpackKey {
     public static final KeyMapping AUTO_KEY = new KeyMapping("key.creative_backpack.autopickup",
         InputConstants.Type.KEYSYM, org.lwjgl.glfw.GLFW.GLFW_KEY_H, "key.categories.creative_backpack");
     private static Consumer<Action> transport;
-    private static String autoState = "unknown";
+    private static String autoState = "unknown", recipeState = "unknown";
     private static boolean toggling;
 
     static boolean connected() { return transport != null; }
@@ -27,12 +27,14 @@ public final class BackpackKey {
         transport = connected && game.player != null ? send : null;
         if (transport == null) {
             autoState = "unknown";
+            recipeState = "unknown";
             toggling = false;
         }
         while (AUTO_KEY.consumeClick()) {
             if (game.screen == null) toggleAutoPickup();
         }
         BackpackPanel.tick(game.screen);
+        ClientRecipeMaterials.tick(game);
         while (STASH_KEY.consumeClick()) {}
         while (OPEN_KEY.consumeClick()) {
             if (transport == null || game.gameMode == null || game.screen != null
@@ -61,9 +63,29 @@ public final class BackpackKey {
         send(new Action(SET_AUTO_PICKUP, 0, 0, false, ItemStack.EMPTY));
     }
 
+    static void recipeSettings(boolean toggle) {
+        if (connected()) send(new Action(toggle ? SET_RECIPE_SETTINGS : GET_RECIPE_SETTINGS, 0, 0, false, ItemStack.EMPTY));
+    }
+
+    static Component recipeLabel() {
+        return Component.translatable("creative_backpack.settings.recipe." + recipeState);
+    }
+
+    static boolean recipeToggleAllowed() {
+        return connected() && (recipeState.equals("on") || recipeState.equals("off"));
+    }
+
     public static void stock(Stock stock) {
         var game = Minecraft.getInstance();
         game.execute(() -> {
+            if (ClientRecipeMaterials.accept(stock)) return;
+            if (stock.kind() == RECIPE_STATE) {
+                recipeState = switch (stock.count()) {
+                    case "on", "off", "locked" -> stock.count();
+                    default -> "unknown";
+                };
+                return;
+            }
             if (stock.kind() == AUTO_PICKUP_STATE) {
                 autoState = switch (stock.count()) {
                     case "on", "off", "locked" -> stock.count();

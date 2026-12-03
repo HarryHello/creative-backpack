@@ -16,6 +16,10 @@ import net.minecraft.server.MinecraftServer;
 import org.slf4j.Logger;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.inventory.AbstractContainerMenu;
+import net.minecraft.world.inventory.RecipeBookMenu;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.util.HexFormat;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.GameType;
 import static io.github.harryhello.creativebackpack.BackpackPackets.*;
@@ -24,6 +28,9 @@ public final class BackpackServer {
     private static final Logger LOGGER = LogUtils.getLogger();
     private static final AtomicLong NEXT_SESSION = new AtomicLong();
     private static final Map<ServerPlayer, Session> SESSIONS = Collections.synchronizedMap(new WeakHashMap<>());
+    private static final Map<ServerPlayer, RecipeHint> RECIPE_HINTS = Collections.synchronizedMap(new WeakHashMap<>());
+    private record RecipeHint(int menuId, BackpackId id) {}
+
     private static volatile Predicate<ServerPlayer> connected = player -> false;
     private static volatile BiConsumer<ServerPlayer, Stock> transport = (player, stock) -> {};
     private record Session(BackpackId id, long token, BackpackStorage data, Predicate<ServerPlayer> guard, AbstractContainerMenu menu, boolean panel) {}
@@ -123,8 +130,86 @@ public final class BackpackServer {
             !permitted ? "locked" : bag != null && bag.autoPickup() ? "on" : "off", true));
     }
 
+    record RecipeAccess(BackpackId id, BackpackStorage data) {}
+
+    static RecipeAccess recipeAccess(ServerPlayer player, RecipeBookMenu<?, ?> menu) {
+        if (!BackpackPolicy.allowsRecipeBook()) return null;
+        var personal = BackpackId.personal(player.getUUID());
+        var storage = player.serverLevel().getServer();
+        var preferences = BackpackStorage.existing(storage, personal);
+        if (preferences != null && !preferences.recipeInputsEnabled()) return null;
+        var panel = SESSIONS.get(player);
+        if (panel != null && panel.panel() && panel.menu() == menu) {
+            return canUse(player, panel.id(), panel.guard(), menu) ? new RecipeAccess(panel.id(), panel.data()) : null;
+        }
+        if (!BackpackPolicy.allowsDirectAccess() || !canUse(player, personal, ignored -> true, menu)) return null;
+        return preferences == null ? null : new RecipeAccess(personal, preferences);
+    }
+
+    static boolean recipeSourceWasShown(ServerPlayer player, RecipeBookMenu<?, ?> menu, BackpackId id) {
+        var hint = RECIPE_HINTS.get(player);
+        return hint != null && hint.menuId() == menu.containerId && hint.id().equals(id);
+    }
+
+    static void recipeStockChanged(ServerPlayer player, RecipeAccess access, StackKey key) {
+        notifyStock(player, access.id(), access.data(), key, true, false);
+    }
+
+    private static void recipeSettings(ServerPlayer player, Action action) {
+        if (!connected.test(player)) return;
+        boolean available = BackpackPolicy.allowsRecipeBook();
+        var server = player.serverLevel().getServer();
+        var id = BackpackId.personal(player.getUUID());
+        var data = available ? BackpackStorage.existing(server, id) : null;
+        if (available && action.kind() == SET_RECIPE_SETTINGS) {
+            data = BackpackStorage.get(server, id);
+            if (data == null) available = false;
+            else data.recipeInputsEnabled(!data.recipeInputsEnabled());
+        }
+        String state = !available ? "locked" : data == null || data.recipeInputsEnabled() ? "on" : "off";
+        transport.accept(player, new Stock(RECIPE_STATE, 0, ItemStack.EMPTY, state, true));
+    }
+
+    private static void recipeMaterials(ServerPlayer player, Action action) {
+        if (!(player.containerMenu instanceof RecipeBookMenu<?, ?> menu) || menu.containerId != action.menuId()
+            || !player.isAlive() || !connected.test(player)) return;
+        var access = recipeAccess(player, menu);
+        StringBuilder entries = new StringBuilder();
+        if (access != null && BackpackRecipes.hasEmptyInputs(menu)) {
+            RECIPE_HINTS.put(player, new RecipeHint(menu.containerId, access.id()));
+            BackpackRecipes.materialBudget(access.data().ledger()).forEach((id, count) ->
+                entries.append(id).append(':').append(count).append(';'));
+        } else RECIPE_HINTS.remove(player);
+        String fingerprint;
+        try {
+            fingerprint = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
+                .digest(entries.toString().getBytes(StandardCharsets.US_ASCII)));
+        } catch (java.security.NoSuchAlgorithmException ex) {
+            throw new AssertionError(ex);
+        }
+        if (fingerprint.equals(action.query())) return;
+        int menuId = menu.containerId;
+        transport.accept(player, new Stock(RECIPE_RESET, menuId, ItemStack.EMPTY, "", false));
+        int begin = 0;
+        while (begin < entries.length()) {
+            int end = Math.min(begin + 6000, entries.length());
+            if (end < entries.length()) end = entries.lastIndexOf(";", end - 1) + 1;
+            transport.accept(player, new Stock(RECIPE_BATCH, menuId, ItemStack.EMPTY, entries.substring(begin, end), false));
+            begin = end;
+        }
+        transport.accept(player, new Stock(RECIPE_END, menuId, ItemStack.EMPTY, fingerprint, false));
+    }
+
     /** All actions use the server-authorized session; packets cannot select a shared bag. */
     public static void handle(ServerPlayer player, Action action) {
+        if (action.kind() == GET_RECIPE_SETTINGS || action.kind() == SET_RECIPE_SETTINGS) {
+            recipeSettings(player, action);
+            return;
+        }
+        if (action.kind() == RECIPE_MATERIALS) {
+            recipeMaterials(player, action);
+            return;
+        }
         if (action.kind() == GET_AUTO_PICKUP || action.kind() == SET_AUTO_PICKUP) {
             autoPickupSettings(player, action);
             return;
