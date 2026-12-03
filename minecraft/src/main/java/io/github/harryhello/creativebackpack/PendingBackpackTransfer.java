@@ -37,7 +37,7 @@ final class PendingBackpackTransfer implements BackpackTransfer {
     }
 
     private BigInteger balance(StackKey key) {
-        return staged.getOrDefault(key, before.computeIfAbsent(key, bag.ledger()::count));
+        return staged.getOrDefault(key, before.computeIfAbsent(key, bag::count));
     }
 
     @Override public BigInteger getCount(ItemStack sample) {
@@ -73,7 +73,7 @@ final class PendingBackpackTransfer implements BackpackTransfer {
         try {
             if (!valid.getAsBoolean()) return false;
             for (var entry : before.entrySet()) {
-                if (!bag.ledger().count(entry.getKey()).equals(entry.getValue())) return false;
+                if (!bag.count(entry.getKey()).equals(entry.getValue())) return false;
             }
             var deltas = new LinkedHashMap<StackKey, BigInteger>();
             staged.forEach((key, count) -> {
@@ -81,8 +81,7 @@ final class PendingBackpackTransfer implements BackpackTransfer {
                 if (delta.signum() != 0) deltas.put(key, delta);
             });
             if (!deltas.isEmpty()) {
-                bag.ledger().applyDeltas(deltas);
-                bag.setDirty();
+                bag.applyDeltas(deltas);
                 changed.accept(deltas.keySet());
             }
             return true;

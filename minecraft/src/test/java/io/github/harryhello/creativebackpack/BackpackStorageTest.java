@@ -3,34 +3,32 @@ package io.github.harryhello.creativebackpack;
 import java.math.BigInteger;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.Arrays;
 import java.util.Comparator;
 import java.util.UUID;
 import io.github.harryhello.creativebackpack.api.BackpackId;
+import io.github.harryhello.creativebackpack.api.BackpackView;
 import net.minecraft.SharedConstants;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
-import net.minecraft.nbt.ListTag;
-import net.minecraft.nbt.NbtIo;
-import net.minecraft.nbt.Tag;
 import net.minecraft.server.Bootstrap;
-import net.minecraft.util.datafix.DataFixers;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
-import net.minecraft.world.level.saveddata.SavedData;
-import net.minecraft.world.level.storage.DimensionDataStorage;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.network.chat.Component;
 
 public final class BackpackStorageTest {
-    private static final SavedData.Factory<BackpackStorage> FACTORY =
-        new SavedData.Factory<>(BackpackStorage::new, BackpackStorage::load, BackpackStorage.DATA_FIX);
-
     public static void main(String[] args) throws Exception {
         SharedConstants.tryDetectVersion();
         Bootstrap.bootStrap();
-        Path directory = Files.createTempDirectory("creative-backpack-test-");
+        var registries = RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY);
+        Path directory = Files.createTempDirectory("creative-backpack-sqlite-test-");
         try {
-            verify(directory);
+            verifyDatabase(directory, registries);
+            verifyRecipesAndPolicy(directory);
+            verifyPagedSql(directory, registries);
+            verifyTransfers();
+            verifyMultiSource(registries);
         } finally {
             try (var paths = Files.walk(directory)) {
                 for (Path path : paths.sorted(Comparator.reverseOrder()).toList()) Files.delete(path);
@@ -38,77 +36,94 @@ public final class BackpackStorageTest {
         }
     }
 
-    private static void verify(Path directory) throws Exception {
-        var registries = RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY);
+    private static void verifyDatabase(Path directory, RegistryAccess registries) throws Exception {
+        var owner = BackpackId.personal(UUID.randomUUID());
+        var owner2 = BackpackId.personal(UUID.randomUUID());
         var stone = new StackKey(new ItemStack(Items.STONE));
-        var pristine = new ItemStack(Items.DIAMOND_PICKAXE);
-        check(!new StackKey(pristine).individual(), "pristine equipment can be packed as a count");
-        var used = pristine.copy();
+        var pristine = new StackKey(new ItemStack(Items.DIAMOND_PICKAXE));
+        var used = new ItemStack(Items.DIAMOND_PICKAXE);
         used.setDamageValue(5);
-        check(new StackKey(used).individual(), "modified equipment has individual slots");
-        check(!new StackKey(pristine).equals(new StackKey(used)), "modified gear never aliases a plain item");
-        UUID owner = UUID.randomUUID();
-        String personal = BackpackStorage.fileId(BackpackId.personal(owner));
-        String shared = BackpackStorage.fileId(BackpackId.shared(owner));
-        var storage = new DimensionDataStorage(directory.toFile(), DataFixers.getDataFixer(), registries);
+        used.set(DataComponents.CUSTOM_NAME, Component.literal("First drill"));
+        var gear = new StackKey(used);
+        var other = used.copy();
+        other.setDamageValue(6);
+        var gear2 = new StackKey(other);
+        check(!pristine.individual() && gear.individual() && !gear.equals(gear2), "use complete item components");
+        var amount = BigInteger.TEN.pow(30);
+        var db = directory.resolve("creative_backpack.sqlite3");
+        var legacy = directory.resolve("creative_backpack.dat");
+        Files.writeString(legacy, "not an input to the new storage");
+        BackpackId shared;
+        try (var storage = new SqliteBackpackStore(db, registries)) {
+            check(storage.get(owner, false) == null, "no legacy data is read");
+            shared = storage.createShared();
+            var bag = storage.get(owner, true);
+            var team = storage.get(shared, false);
+            bag.deposit(stone, amount);
+            bag.deposit(pristine, BigInteger.TWO);
+            bag.deposit(gear, BigInteger.TEN);
+            bag.deposit(gear2, BigInteger.ONE);
+            bag.displayName("Personal stock");
+            bag.autoPickup(true);
+            bag.recipeInputsEnabled(false);
+            team.displayName("Shared tools");
+            team.permission(owner.uuid(), BackpackView.Permission.READ_ONLY);
+            team.deposit(stone, BigInteger.valueOf(7));
+            var second = storage.get(owner2, true);
+            second.deposit(stone, BigInteger.ONE);
+            storage.flush(false);
+            // Mutate while a prior save snapshot is in flight. Its completion cannot erase the new work.
+            bag.deposit(stone, BigInteger.TWO);
+            bag.applyDeltas(java.util.Map.of(gear2, BigInteger.ONE.negate()));
+            team.deleted(true);
+            storage.flush(true);
+            check(!bag.isDirty() && !team.isDirty() && !second.isDirty(), "all snapshots acknowledged after commit");
+            check(storage.addresses().size() == 3, "personal and shared IDs are different and listable");
+        }
+        check(Files.readString(legacy).equals("not an input to the new storage"), "old files stay untouched");
+        try (var connection = BackpackSqliteDriver.connect(db); var stmt = connection.createStatement()) {
+            try (var rows = stmt.executeQuery("SELECT count(*) FROM ordinary_stock")) {
+                check(rows.next() && rows.getInt(1) == 4, "ordinary storage has separate rows without components");
+            }
+            try (var rows = stmt.executeQuery("SELECT count(*) FROM independent_stock")) {
+                check(rows.next() && rows.getInt(1) == 1, "metadata variants stay separate and zero rows disappear");
+            }
+        }
+        try (var storage = new SqliteBackpackStore(db, registries)) {
+            var bag = storage.get(owner, false);
+            check(bag != null && bag.count(stone).equals(amount.add(BigInteger.TWO)), "latest exact count survives reopen");
+            check(!bag.independentLoaded() && bag.ledger().count(pristine).equals(BigInteger.TWO),
+                "ordinary inventory does not load independent items and includes pristine equipment");
+            check(bag.autoPickup() && !bag.recipeInputsEnabled() && bag.displayName().equals("Personal stock"),
+                "preferences and name persist");
+            var team = storage.get(shared, false);
+            check(team.deleted() && team.permission(owner.uuid()).equals(BackpackView.Permission.READ_ONLY)
+                && team.count(stone).intValueExact() == 7, "archive and ACL retain stock and survive reopening");
+            check(bag.count(gear).equals(BigInteger.TEN) && bag.count(gear2).signum() == 0 && !bag.independentLoaded(),
+                "independent point lookup uses the exact name and durability without materializing the table");
+            var page = bag.independentEntries().iterator();
+            check(page.hasNext() && page.next().getKey().equals(gear) && !page.hasNext() && !bag.independentLoaded(),
+                "browsing does not materialize the whole independent stock");
+            bag.applyDeltas(java.util.Map.of(gear, BigInteger.ONE.negate(), stone, BigInteger.ONE.negate()));
+        }
+        try (var storage = new SqliteBackpackStore(db, registries)) {
+            var bag = storage.get(owner, false);
+            check(bag.count(gear).intValueExact() == 9 && bag.count(stone).equals(amount.add(BigInteger.ONE)),
+                "final close flushes both tables");
+        }
+        var first = new CompoundTag();
+        first.putInt("Aa", 1); first.putInt("BB", 2);
+        var second = new CompoundTag();
+        second.putInt("BB", 2); second.putInt("Aa", 1);
+        check(java.util.Arrays.equals(BackpackSqliteNbt.encode(first), BackpackSqliteNbt.encode(second)),
+            "identical tag values get the same canonical key even with colliding Java hash codes");
+        System.out.println("BackpackSQLite: exact counts, both tables, lazy gear, concurrent snapshot revisions, archive and reopen passed");
+    }
 
-        BigInteger amount = new BigInteger("10000000000000000000");
-        var entry = new CompoundTag();
-        entry.putString("scope", "player/" + owner);
-        entry.put("stack", stone.stack(1).save(registries));
-        entry.putString("count", amount.toString());
-        var unresolved = entry.copy();
-        unresolved.putString("count", "invalid");
-        UUID secondOwner = UUID.randomUUID();
-        var anotherPlayer = entry.copy();
-        anotherPlayer.putString("scope", "player/" + secondOwner);
-        anotherPlayer.putString("count", "11");
-
-        var entries = new ListTag();
-        entries.add(entry);
-        entries.add(unresolved);
-        entries.add(anotherPlayer);
-        var payload = new CompoundTag();
-        payload.put("entries", entries);
-        var legacy = new CompoundTag();
-        legacy.put("data", payload);
-        legacy.putInt("DataVersion", SharedConstants.getCurrentVersion().getDataVersion().getVersion());
-        Path legacyPath = directory.resolve("creative_backpack.dat");
-        NbtIo.writeCompressed(legacy, legacyPath);
-        byte[] legacyBytes = Files.readAllBytes(legacyPath);
-
-        var migrated = BackpackStorage.fromLegacy(storage, owner, registries);
-        check(migrated != null && migrated.isDirty(), "legacy import is marked dirty");
-        check(migrated.ledger().count(stone).equals(amount), "only the requested owner migrates");
-        check(BackpackStorage.fromLegacy(storage, secondOwner, registries).ledger().count(stone).intValueExact() == 11,
-            "other players can migrate later");
-        check(!migrated.autoPickup(), "old worlds opt out by default");
-        migrated.autoPickup(true);
-        storage.set(personal, migrated);
-        var separate = new BackpackStorage();
-        separate.ledger().deposit(stone, BigInteger.valueOf(7));
-        separate.setDirty();
-        storage.set(shared, separate);
-        storage.save();
-
-        var restarted = new DimensionDataStorage(directory.toFile(), DataFixers.getDataFixer(), registries);
-        var shard = restarted.get(FACTORY, personal);
-        check(shard != null && shard.ledger().count(stone).equals(amount), "exact count survives restart");
-        check(shard.autoPickup(), "player auto-pickup preference survives restart");
-        check(restarted.get(FACTORY, shared).ledger().count(stone).intValueExact() == 7, "personal and shared IDs are separate");
-        check(shard.save(new CompoundTag(), registries).getList("entries", Tag.TAG_COMPOUND).size() == 2,
-            "unreadable entry survives");
-        Path sharedPath = directory.resolve(shared + ".dat");
-        byte[] sharedBytes = Files.readAllBytes(sharedPath);
-        shard.ledger().pickUp(stone, 64, true, n -> n);
-        shard.setDirty();
-        restarted.save();
-        check(Arrays.equals(legacyBytes, Files.readAllBytes(legacyPath)), "legacy backup is unmodified");
-        check(Arrays.equals(sharedBytes, Files.readAllBytes(sharedPath)), "untouched shard is unmodified");
-
-        var again = new DimensionDataStorage(directory.toFile(), DataFixers.getDataFixer(), registries);
-        check(again.get(FACTORY, personal).ledger().count(stone).equals(amount.subtract(BigInteger.ONE)),
-            "second restart reads updated shard rather than re-importing legacy");
+    private static void verifyRecipesAndPolicy(Path directory) throws Exception {
+        var stone = new StackKey(new ItemStack(Items.STONE));
+        var used = new ItemStack(Items.DIAMOND_PICKAXE);
+        used.setDamageValue(5);
         Path config = directory.resolve("config");
         Files.createDirectory(config);
         Path rules = config.resolve("creative_backpack-server.properties");
@@ -130,7 +145,7 @@ public final class BackpackStorageTest {
         var budgetBag = new BackpackStorage();
         budgetBag.ledger().deposit(stone, BigInteger.TEN.pow(20));
         var usedItem = new StackKey(used);
-        budgetBag.ledger().deposit(usedItem, BigInteger.ONE);
+        budgetBag.deposit(usedItem, BigInteger.ONE);
         var budget = BackpackRecipes.materialBudget(budgetBag.ledger());
         check(budget.size() == 1 && budget.values().iterator().next() == 576,
             "recipe budget saturates large stock and excludes modified items");
@@ -141,13 +156,35 @@ public final class BackpackStorageTest {
         Files.writeString(rules, "allowRecipeBook=false\n");
         BackpackPolicy.load(config);
         check(!BackpackPolicy.allowsRecipeBook(), "pack owner can disable recipe integration");
-        verifyTransfers(directory, registries);
-        verifyMultiSource(directory, registries);
-        System.out.println("BackpackStorage: legacy isolation, exact counts, dirty writes and restart checks passed");
     }
 
-    private static void verifyTransfers(Path directory, RegistryAccess registries) {
-        var bag = new BackpackStorage();
+    private static void verifyPagedSql(Path directory, RegistryAccess registries) {
+        var file = directory.resolve("paged.sqlite3");
+        BackpackId id;
+        try (var storage = new SqliteBackpackStore(file, registries)) {
+            id = storage.createShared();
+            var bag = storage.get(id, false);
+            for (int i = 0; i < 70; i++) {
+                var item = new ItemStack(Items.PAPER);
+                item.set(DataComponents.CUSTOM_NAME, Component.literal("paper " + i));
+                bag.deposit(new StackKey(item), BigInteger.valueOf(i + 1));
+            }
+        }
+        try (var storage = new SqliteBackpackStore(file, registries)) {
+            var bag = storage.get(id, false);
+            int variants = 0;
+            BigInteger quantity = BigInteger.ZERO;
+            for (var entry : bag.independentEntries()) {
+                variants++;
+                quantity = quantity.add(entry.getValue());
+            }
+            check(variants == 70 && quantity.intValueExact() == 2485 && !bag.independentLoaded(),
+                "keyset pagination visits all rows across more than two batches without caching them");
+        }
+    }
+
+    private static void verifyTransfers() {
+        var bag = new BackpackStorage(new CompoundTag(), ledger -> {});
         var stone = new ItemStack(Items.STONE);
         var used = new ItemStack(Items.DIAMOND_PICKAXE);
         used.setDamageValue(5);
@@ -166,12 +203,12 @@ public final class BackpackStorageTest {
             check(preview.insert(offered).getCount() == 6, "oversized offer returns an exact remainder");
             check(offered.getCount() == 70, "insertion never mutates the caller's stack");
             check(preview.getCount(stone).intValueExact() == 64, "preview reads staged stock");
-            check(bag.ledger().count(stoneKey).signum() == 0, "live ledger does not expose tentative stock");
+            check(bag.count(stoneKey).signum() == 0, "live ledger does not expose tentative stock");
             check(preview.extract(stone, 200).getCount() == 64, "output is capped to a legal stack");
             check(preview.extract(stone, 1).isEmpty(), "staged output is not available twice");
             preview.insert(used);
         }
-        check(!bag.isDirty() && changes.isEmpty() && bag.ledger().count(usedKey).signum() == 0,
+        check(!bag.isDirty() && changes.isEmpty() && bag.count(usedKey).signum() == 0,
             "aborting neither changes the ledger nor dirties or notifies the bag");
 
         try (var transfer = begin.get()) {
@@ -200,14 +237,14 @@ public final class BackpackStorageTest {
             newer.extract(used, 1);
             check(newer.commit() && !stale.commit(), "stale read cannot overwrite another transfer");
         }
-        check(bag.ledger().count(usedKey).signum() == 0 && bag.ledger().count(stoneKey).signum() == 0,
+        check(bag.count(usedKey).signum() == 0 && bag.count(stoneKey).signum() == 0,
             "conflict aborts the whole batch, not just the conflicted key");
         try (var revoked = begin.get()) {
             revoked.extract(newPick, 1);
             valid.set(false);
             check(!revoked.commit(), "access is revalidated before commit");
         }
-        check(bag.ledger().count(newKey).equals(BigInteger.ONE) && changes.size() == 3,
+        check(bag.count(newKey).equals(BigInteger.ONE) && changes.size() == 3,
             "revoked and conflicting transfers are never signaled or applied");
 
         valid.set(true);
@@ -216,16 +253,10 @@ public final class BackpackStorageTest {
             unchanged.insert(newPick);
             check(unchanged.commit() && changes.size() == 3, "zero net change sends no update");
         }
-        Path output = directory.resolve("transfer-test.dat");
-        bag.save(output.toFile(), registries);
-        var reopened = new DimensionDataStorage(directory.toFile(), DataFixers.getDataFixer(), registries)
-            .get(FACTORY, "transfer-test");
-        check(reopened != null && reopened.ledger().snapshot().equals(bag.ledger().snapshot()),
-            "committed transfers survive reload using the same save format");
-        System.out.println("BackpackTransfer: preview, abort, exact extraction, commit, conflict and persistence checks passed");
+        System.out.println("BackpackTransfer: preview, abort, exact extraction, commit and conflict passed");
     }
 
-    private static void verifyMultiSource(Path directory, RegistryAccess registries) {
+    private static void verifyMultiSource(RegistryAccess registries) {
         var shared = BackpackId.shared(UUID.randomUUID());
         var personal = BackpackId.personal(UUID.randomUUID());
         var readOnly = BackpackId.shared(UUID.randomUUID());
@@ -255,14 +286,6 @@ public final class BackpackStorageTest {
         plan.forEach((slot, n) -> slot.bag().ledger().applyDeltas(java.util.Map.of(stone, BigInteger.valueOf(-n))));
         check(MultiBackpackViews.planWithdrawal(visible, stone, 64).isEmpty()
             && spectator.ledger().count(stone).intValueExact() == 90, "last stock is not withdrawable twice");
-        world.displayName("Shared supplies");
-        world.permission(personal.uuid(), ro);
-        world.deleted(true);
-        world.save(directory.resolve("view-admin-test.dat").toFile(), registries);
-        var reopened = new DimensionDataStorage(directory.toFile(), DataFixers.getDataFixer(), registries)
-            .get(FACTORY, "view-admin-test");
-        check(reopened != null && reopened.deleted() && reopened.displayName().equals("Shared supplies")
-            && reopened.permission(personal.uuid()).equals(ro), "archive/name/ACL survive restart");
         check(io.github.harryhello.creativebackpack.api.BackpackView.normalizeName(" 公会\n库存 ").equals("公会 库存"),
             "names cannot insert wire delimiters");
         var dispatcher = new com.mojang.brigadier.CommandDispatcher<net.minecraft.commands.CommandSourceStack>();

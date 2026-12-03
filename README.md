@@ -95,19 +95,30 @@ Mod Menu settings when permitted.
 
 ## Storage and add-on entry points
 
-The B key opens a personal bag keyed by the player's UUID. Each bag saves to
-its own compressed NBT file in the overworld save's `data/` directory:
-`creative_backpack_player_<uuid>.dat` or `creative_backpack_shared_<uuid>.dat`.
-Only the addressed shard is loaded; Minecraft retains opened shards in memory
-until the world unloads. Dirty shards replace their individual files on save.
-Counts remain independent of Minecraft stack size.
+The B key opens a personal bag keyed by the player's UUID. Alpha.13 stores
+all backpacks in the world's `data/creative_backpack.sqlite3` file. Back up
+the world while it is stopped, or use a SQLite-aware backup that includes
+in-flight WAL data. Do not copy just the main database file from a busy server.
+**Older Creative Backpack .dat inventories are not migrated.** They are left
+untouched, but stock in a world first opened with alpha.13 starts empty.
+Vanilla inventories are unchanged.
 
-On first access, an existing player's entries are copied from the legacy
-`creative_backpack.dat` if no new shard exists. The legacy file is read-only
-and remains available for players who haven't logged in; entries the current
-game can't decode are preserved. An unreadable existing shard is not silently
-replaced with an empty or legacy copy. Don't downgrade a migrated world to an
-older build in place: it will only see the earlier legacy data.
+Ordinary stock stores the registry item ID plus an exact decimal quantity.
+Unmodified tools can stack here even when vanilla does not stack them.
+Independent stock stores the full canonical item NBT, including components,
+in a separate table in the same database. Ordinary catalog, recipe checks
+and container sidebar do not load that table. The independent tab reads small
+batches as needed and renders each modified item separately. A direct count
+looks up the exact variant. The first mutation of independent stock in a bag
+initializes that bag's independent ledger in memory. Large counts of identical
+gear are still represented as one quantity and expanded only for display.
+
+A dedicated writer commits coalesced changes across bags at most once per
+second of ticking, using SQLite WAL with synchronous FULL. It commits or
+rolls back a whole batch; changes remain pending after a failed background
+commit. Explicit flushed saves and clean shutdown wait for persistence.
+Game interactions remain on the logical server thread. SQLite cannot commit
+in the same transaction as Minecraft's player, block or other mod saves.
 
 Server-side add-ons can call `BackpackAccess.create(server)` and store the
 resulting shared UUID in a block or item. They reconstruct the address using
@@ -143,7 +154,7 @@ up to one legal stack (one on right-click, or for independent variants). The
 server plans the full withdrawal before changing any bag or the cursor.
 Access is rechecked at each request and periodically while open. A view is not
 used as an aggregate source by recipe books, automatic pickup or item
-transport. Cross-bag changes are not an atomic disk commit across NBT files.
+transport. A SQLite save batch can commit multiple backing bags together; it cannot atomically commit vanilla player data.
 
 Operator commands require permission level 3. Use a direct namespaced command,
 such as `/creative_backpack:create Public`. An unclaimed short name such as
@@ -212,7 +223,7 @@ API transactions must honor their final commit and rollback. Do not commit
 the backpack on a simulated call or on a nested Fabric transaction that can
 still abort. Do not use a late fallible commit after another inventory has
 committed irreversibly. Loader-specific endpoints and their transaction
-bridges are not included in the base mod. The stock file format is unchanged.
+bridges are not included in the base mod. This API uses the same world storage backend as player interactions.
 
 ### Optional recipe viewers
 

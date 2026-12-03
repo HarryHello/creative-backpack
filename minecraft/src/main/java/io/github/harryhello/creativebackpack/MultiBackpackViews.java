@@ -130,7 +130,7 @@ final class MultiBackpackViews {
 
     static Map<StackKey, BigInteger> aggregate(List<Visible> sources, boolean independent) {
         var counts = new LinkedHashMap<StackKey, BigInteger>();
-        for (var source : sources) for (var entry : source.bag().ledger().orderedEntries()) {
+        for (var source : sources) for (var entry : source.bag().ledger(independent).orderedEntries()) {
             if (entry.getKey().individual() == independent)
                 counts.merge(entry.getKey(), entry.getValue(), BigInteger::add);
         }
@@ -139,7 +139,7 @@ final class MultiBackpackViews {
 
     private static BigInteger total(Session session, StackKey key) {
         var n = BigInteger.ZERO;
-        for (var s : session.sources) n = n.add(s.bag().ledger().count(key));
+        for (var s : session.sources) n = n.add(s.bag().count(key));
         return n;
     }
 
@@ -149,7 +149,7 @@ final class MultiBackpackViews {
         for (var source : sources) {
             if (wanted == 0) break;
             if (!source.permission().extract()) continue;
-            int n = source.bag().ledger().count(key).min(BigInteger.valueOf(wanted)).intValueExact();
+            int n = source.bag().count(key).min(BigInteger.valueOf(wanted)).intValueExact();
             if (n > 0) {
                 plan.put(source, n);
                 wanted -= n;
@@ -199,7 +199,7 @@ final class MultiBackpackViews {
         var key = new StackKey(item);
         var out = new StringBuilder();
         for (var s : session.sources) {
-            var count = s.bag().ledger().count(key);
+            var count = s.bag().count(key);
             if (count.signum() > 0) out.append(s.index()).append(':').append(count).append(';');
         }
         send(player, session, VIEW_DETAIL, key.stack(1), out.toString(), false);
@@ -213,10 +213,12 @@ final class MultiBackpackViews {
         if (action.kind() == PICK_UP && cursor.isEmpty()) {
             int wanted = action.rightClick() || key.individual() ? 1 : key.stack(1).getMaxStackSize();
             var plan = planWithdrawal(session.sources, key, wanted);
+            // Loading a previously untouched table can fail; perform all reads before debiting any source.
+            for (var source : plan.keySet()) source.bag().ledger(key);
             int amount = 0;
             for (var entry : plan.entrySet()) {
                 var source = entry.getKey();
-                source.bag().ledger().applyDeltas(Map.of(key, BigInteger.valueOf(-entry.getValue())));
+                source.bag().applyDeltas(Map.of(key, BigInteger.valueOf(-entry.getValue())));
                 amount += entry.getValue();
                 changed.add(source);
             }
@@ -229,16 +231,16 @@ final class MultiBackpackViews {
                 ? inventory.getItem(action.slot()) : ItemStack.EMPTY;
             if (dest != null && !stack.isEmpty() && key.equals(new StackKey(stack))) {
                 int n = action.rightClick() ? 1 : stack.getCount();
+                var ledger = dest.bag().ledger(key);
                 if (fromCursor) session.menu.setCarried(stack.copyWithCount(stack.getCount() - n));
                 else {
                     inventory.removeItem(action.slot(), n);
                     inventory.setChanged();
                 }
-                dest.bag().ledger().deposit(key, BigInteger.valueOf(n));
+                ledger.deposit(key, BigInteger.valueOf(n));
                 changed.add(dest);
             }
         }
-        for (var s : changed) s.bag().setDirty();
         if (!changed.isEmpty()) {
             session.menu.broadcastChanges();
             for (var s : changed) BackpackServer.singleStockChanged(player, s.id(), s.bag(), key);
@@ -265,13 +267,15 @@ final class MultiBackpackViews {
 
     private static void page(ServerPlayer player, Session session, int page, String query) {
         if (page < 0) return;
-        var counts = aggregate(session.sources, true);
+        Iterable<Map.Entry<StackKey, BigInteger>> entries = () -> session.sources.stream()
+            .flatMap(source -> java.util.stream.StreamSupport.stream(source.bag().independentEntries().spliterator(), false))
+            .iterator();
         String filter = query.strip().toLowerCase(Locale.ROOT);
         send(player, session, PAGE_START, ItemStack.EMPTY, Integer.toString(page), false);
         BigInteger skip = BigInteger.valueOf((long) page * 45);
         int sent = 0;
         boolean more = false;
-        for (var entry : counts.entrySet()) {
+        for (var entry : entries) {
             var sample = entry.getKey().stack(1);
             if (!filter.isEmpty() && !BuiltInRegistries.ITEM.getKey(sample.getItem()).toString().contains(filter)
                 && !sample.getHoverName().getString().toLowerCase(Locale.ROOT).contains(filter)) continue;

@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "creative_backpack",
-  "version": "0.1.0-alpha.12",
+  "version": "0.1.0-alpha.13",
   "name": "Creative Backpack",
   "description": "A creative-style catalog backed by your own survival inventory.",
   "license": "MIT",

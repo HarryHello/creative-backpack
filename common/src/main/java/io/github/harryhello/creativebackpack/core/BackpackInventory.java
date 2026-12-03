@@ -5,6 +5,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.function.IntUnaryOperator;
+import java.util.function.Consumer;
 
 /**
  * One storage scope. Call from the owning game/server thread.
@@ -12,6 +13,10 @@ import java.util.function.IntUnaryOperator;
  */
 public final class BackpackInventory<K> {
     private final Map<K, BigInteger> counts = new LinkedHashMap<>();
+    private final Consumer<K> changed;
+
+    public BackpackInventory() { this(key -> {}); }
+    public BackpackInventory(Consumer<K> changed) { this.changed = Objects.requireNonNull(changed); }
 
     public BigInteger count(K key) {
         return counts.getOrDefault(Objects.requireNonNull(key), BigInteger.ZERO);
@@ -22,6 +27,7 @@ public final class BackpackInventory<K> {
         Objects.requireNonNull(quantity);
         if (quantity.signum() <= 0) throw new IllegalArgumentException("Deposit must be positive");
         counts.merge(key, quantity, BigInteger::add);
+        changed.accept(key);
     }
 
     /** Apply an already authorized batch; validate all resulting counts before mutating anything. */
@@ -33,8 +39,10 @@ public final class BackpackInventory<K> {
             balances.put(key, balance);
         });
         balances.forEach((key, balance) -> {
+            if (balance.equals(count(key))) return;
             if (balance.signum() == 0) counts.remove(key);
             else counts.put(key, balance);
+            changed.accept(key);
         });
     }
 
@@ -54,6 +62,7 @@ public final class BackpackInventory<K> {
             BigInteger remainder = balance.subtract(BigInteger.valueOf(accepted));
             if (remainder.signum() == 0) counts.remove(key);
             else counts.put(key, remainder);
+            changed.accept(key);
         }
         return accepted;
     }

@@ -1,6 +1,5 @@
 package io.github.harryhello.creativebackpack;
 
-import java.io.IOException;
 import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.List;
@@ -121,13 +120,10 @@ public final class BackpackCommands {
         return (id.kind() == BackpackId.Kind.PERSONAL ? "player-" : "") + id.uuid();
     }
     private static List<BackpackId> addresses(MinecraftServer server) throws CommandSyntaxException {
-        try { return BackpackStorage.addresses(server); }
-        catch (IOException ex) { throw ERROR.create("Could not list backpack files: " + ex.getMessage()); }
+        return BackpackStorage.addresses(server);
     }
     private static BackpackStorage bag(MinecraftServer server, BackpackId id, boolean includeArchive) throws CommandSyntaxException {
         var data = BackpackStorage.existingRaw(server, id);
-        if (data == null && id.kind() == BackpackId.Kind.PERSONAL && addresses(server).contains(id))
-            data = BackpackStorage.getRaw(server, id); // An address discovered in a legacy store.
         if (data == null || (!includeArchive && data.deleted())) throw ERROR.create("Backpack not found or archived: " + ref(id));
         return data;
     }
@@ -157,7 +153,7 @@ public final class BackpackCommands {
     private static int inspect(CommandContext<CommandSourceStack> c, int page) throws CommandSyntaxException {
         var id = id(c);
         var data = bag(server(c), id, true);
-        var entries = data.ledger().snapshot();
+        var entries = data.allSnapshot();
         tell(c, ref(id) + " · " + data.displayName() + " · " + entries.size() + " variants"
             + (data.deleted() ? " [archived]" : "") + " (page " + page + ")");
         entries.entrySet().stream().skip(skip(page)).limit(PAGE_SIZE).forEach(entry ->
@@ -170,7 +166,7 @@ public final class BackpackCommands {
     }
     private static int count(CommandContext<CommandSourceStack> c) throws CommandSyntaxException {
         var id = id(c);
-        var current = bag(server(c), id, true).ledger().count(key(c));
+        var current = bag(server(c), id, true).count(key(c));
         tell(c, ref(id) + ": " + current);
         return 1;
     }
@@ -182,7 +178,7 @@ public final class BackpackCommands {
         var id = id(c);
         var data = bag(server, id, false);
         var key = key(c);
-        var before = data.ledger().count(key);
+        var before = data.count(key);
         var after = switch (op) {
             case "add" -> before.add(amount);
             case "remove" -> before.subtract(amount);
@@ -190,8 +186,7 @@ public final class BackpackCommands {
         };
         if (after.signum() < 0) throw ERROR.create("Not enough stock; no items removed.");
         if (!after.equals(before)) {
-            data.ledger().applyDeltas(Map.of(key, after.subtract(before)));
-            data.setDirty();
+            data.applyDeltas(Map.of(key, after.subtract(before)));
             BackpackServer.adminChanged(server, id, data, key);
         }
         tell(c, ref(id) + ": " + before + " → " + after);

@@ -6,6 +6,7 @@
   "mixins": [
     "ItemEntityPickupMixin",
     "BackpackCommandsMixin",
+    "BackpackStorageLifecycleMixin",
     "BackpackCommandAliasesMixin",
     "ServerPlaceRecipeMixin"
   ],

@@ -1,5 +1,5 @@
 group = 'io.github.harryhello'
-version = '0.1.0-alpha.12'
+version = '0.1.0-alpha.13'
 java.toolchain.languageVersion = JavaLanguageVersion.of(21)
 repositories { mavenCentral() }
 sourceSets.main.java.srcDirs '../common/src/main/java', '../minecraft/src/main/java'
@@ -21,4 +21,16 @@ dependencies {
     compileOnly('me.shedaniel:RoughlyEnoughItems-api-neoforge:16.0.799') { transitive = false }
     compileOnly('dev.architectury:architectury-neoforge:13.0.6') { transitive = false }
     compileOnly('me.shedaniel.cloth:basic-math:0.6.1') { transitive = false }
+}
+
+// Nested, isolated at runtime: no split org.sqlite packages in the loader module layer.
+configurations { backpackSqlite }
+dependencies {
+    backpackSqlite('org.xerial:sqlite-jdbc:3.46.1.0') { transitive = false }
+}
+tasks.named('processResources') {
+    from(configurations.backpackSqlite) {
+        into 'creative_backpack_lib'
+        rename { 'sqlite-jdbc.jar' }
+    }
 }

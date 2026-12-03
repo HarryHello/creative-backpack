@@ -113,7 +113,6 @@ public final class BackpackRecipes {
         for (var target : targets) target.slot().set(target.stack());
         inventory.setChanged();
         menu.broadcastChanges();
-        access.data().setDirty();
         fromBag.keySet().forEach(key -> BackpackServer.recipeStockChanged(player, access, key));
         return true;
     }

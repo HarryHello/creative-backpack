@@ -87,7 +87,7 @@ public final class BackpackServer {
                 revoke(viewer, session);
             } else if (key != null) {
                 if (session.panel() || key.individual()) transport.accept(viewer, signal(PAGE_CHANGED, session.token()));
-                else transport.accept(viewer, new Stock(STOCK, session.token(), key.stack(1), data.ledger().count(key).toString(), false));
+                else transport.accept(viewer, new Stock(STOCK, session.token(), key.stack(1), data.count(key).toString(), false));
             }
         }
     }
@@ -151,7 +151,7 @@ public final class BackpackServer {
                     for (var key : updates) {
                         if (key.individual()) pageChanged = true;
                         else transport.accept(viewer, new Stock(STOCK, session.token(), key.stack(1),
-                            bag.ledger().count(key).toString(), false));
+                            bag.count(key).toString(), false));
                     }
                 }
                 if (pageChanged)
@@ -220,9 +220,8 @@ public final class BackpackServer {
         if (key.individual()) return false;
         var id = BackpackId.personal(player.getUUID());
         var storage = BackpackStorage.existing(player.serverLevel().getServer(), id);
-        if (storage == null || !storage.autoPickup() || storage.ledger().count(key).signum() == 0) return false;
-        storage.ledger().deposit(key, BigInteger.valueOf(stack.getCount()));
-        storage.setDirty();
+        if (storage == null || !storage.autoPickup() || storage.count(key).signum() == 0) return false;
+        storage.deposit(key, BigInteger.valueOf(stack.getCount()));
         stack.setCount(0);
         notifyStock(player, id, storage, key, true, false);
         return true;
@@ -360,9 +359,9 @@ public final class BackpackServer {
         }
         var menu = session.menu();
         var data = session.data();
-        var ledger = data.ledger();
         if (action.stack().isEmpty()) return;
         var key = new StackKey(action.stack());
+        var ledger = data.ledger(key);
         var inventory = player.getInventory();
         var cursor = menu.getCarried();
         boolean changed = false;
@@ -398,7 +397,6 @@ public final class BackpackServer {
             default -> { return; }
         }
         if (changed) {
-            data.setDirty();
             // Uses vanilla carried-item and slot synchronization, including menu close handling.
             menu.broadcastChanges();
         }
@@ -430,11 +428,11 @@ public final class BackpackServer {
         if (source.isEmpty() || source.getCount() != action.stack().getCount()
             || !ItemStack.isSameItemSameComponents(source, action.stack())
             || !ContainerAccess.canStash(player, menu, slot)) return;
+        var key = new StackKey(source);
+        var ledger = data.ledger(key);
         var moved = slot.safeTake(source.getCount(), source.getCount(), player);
         if (moved.isEmpty()) return;
-        var key = new StackKey(moved);
-        data.ledger().deposit(key, BigInteger.valueOf(moved.getCount()));
-        data.setDirty();
+        ledger.deposit(new StackKey(moved), BigInteger.valueOf(moved.getCount()));
         menu.broadcastChanges();
         notifyStock(player, id, data, key, true, false);
     }
@@ -449,7 +447,7 @@ public final class BackpackServer {
     }
 
     private static void notifySingle(ServerPlayer player, BackpackId id, BackpackStorage data, StackKey key, boolean changed, boolean response) {
-        String count = data.ledger().count(key).toString();
+        String count = data.count(key).toString();
         for (var viewer : player.serverLevel().getServer().getPlayerList().getPlayers()) {
             var session = SESSIONS.get(viewer);
             if (session == null || !session.id().equals(id) || (viewer != player && !changed)) continue;
@@ -473,9 +471,9 @@ public final class BackpackServer {
         int sent = 0;
         boolean more = false;
         transport.accept(player, new Stock(PAGE_START, session.token(), ItemStack.EMPTY, Integer.toString(page), false));
-        for (var entry : session.data().ledger().orderedEntries()) {
+        var entries = session.panel() ? session.data().ledger().orderedEntries() : session.data().independentEntries();
+        for (var entry : entries) {
             var key = entry.getKey();
-            if (!session.panel() && !key.individual()) continue;
             if (!filter.isEmpty()) {
                 var sample = key.stack(1);
                 if (!BuiltInRegistries.ITEM.getKey(sample.getItem()).toString().contains(filter)
