@@ -15,6 +15,9 @@ public final class StackKey {
 
     public ItemStack stack(int amount) { return sample.copyWithCount(amount); }
 
+    /** Modified items occupy individual UI slots, even when all their component data matches. */
+    public boolean individual() { return !sample.getComponentsPatch().isEmpty(); }
+
     @Override public int hashCode() { return hash; }
     @Override public boolean equals(Object other) {
         return other instanceof StackKey key && ItemStack.isSameItemSameComponents(sample, key.sample);

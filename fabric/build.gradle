@@ -18,3 +18,5 @@ def verifyShardStorage = tasks.register('verifyShardStorage', JavaExec) {
     doFirst { workingDir.mkdirs() }
 }
 tasks.named('check') { dependsOn verifyShardStorage }
+
+loom { accessWidenerPath = file('src/main/resources/creative_backpack.accesswidener') }

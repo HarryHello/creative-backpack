@@ -6,5 +6,7 @@
   "creative_backpack.stored": "Stored: %s",
   "key.creative_backpack.open": "Open Creative Backpack",
   "key.categories.creative_backpack": "Creative Backpack",
-  "creative_backpack.unavailable": "Backpack not found or its save could not be read"
+  "creative_backpack.unavailable": "Backpack not found or its save could not be read",
+  "key.creative_backpack.stash": "Store hovered stack",
+  "creative_backpack.individual": "Individual items"
 }

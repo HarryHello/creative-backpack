@@ -22,8 +22,11 @@ creative deletion slot. They share the real survival cursor.
   digit (truncated, not rounded up), using k/M/B/T and scientific notation
   above the trillions.
   Hover over an item for its exact count. Mod-added tabs populate automatically;
-  page arrows appear if they do not fit. The saved-hotbar tab is a finite-stock
-  preview, not a creative save/load or item-copy shortcut.
+  page arrows appear if they do not fit. The bookshelf tab now shows individual
+  modified items (damage, enchantments, custom data, etc.), not creative
+  shortcuts. It pages stock on the server and supports item-ID and name search.
+  Identical instances may share a count on disk, but appear in separate slots
+  here and only one can be picked up at a time.
 
 Client and dedicated server must both use the same build. Stacks differing
 in data components are separate records. Back up the world before upgrading.
@@ -34,6 +37,27 @@ in data components are separate records. Back up the world before upgrading.
 - `minecraft/`: shared screen, keyboard adapter logic, server inventory transfers,
   persistence, and packet models using Mojang mappings.
 - `fabric/`, `forge/`, `neoforge/`: loader initialization, key binding and networking.
+
+## Container overlay and transfer key
+
+On supported vanilla screens, press **B** or click the chest button to show the
+stock side panel without replacing the original menu. The panel uses the original
+cursor; click its stock to withdraw or click the grid with an item to deposit.
+On narrow screens the panel overlays part of the original screen and can be closed
+again with B. Workbench and furnace recipe-book behavior is unchanged.
+
+Hover an ordinary inventory/container slot and press **G** (rebindable) to store
+the slot's stack. Existing Shift-click behavior is unchanged. An open panel is the
+explicit destination; without a panel, the shortcut targets the personal bag
+only if direct access is allowed. The server checks the live menu, slot, contents,
+and access permissions. Armor, craft inputs/results, furnace output, and custom
+menus are not targeted by the first version.
+
+Pack authors can set `allowDirectAccess=false` in
+`config/creative_backpack-server.properties` and restart. This blocks both
+opening the personal bag directly and using G without a permitted panel. It does
+not block authorized add-on entry points. Use `BackpackAccess.openPanel(...)`
+to open a bag attached to an existing supported screen without replacing it.
 
 ## Storage and add-on entry points
 

@@ -49,7 +49,12 @@ public final class BackpackInventory<K> {
         return withdraw(key, single ? 1 : maxStackSize, maxStackSize, insert);
     }
 
+    /** Ordered, non-mutable live view; iterate only on the owning server thread. */
+    public Iterable<Map.Entry<K, BigInteger>> orderedEntries() {
+        return java.util.Collections.unmodifiableMap(counts).entrySet();
+    }
+
     public Map<K, BigInteger> snapshot() {
-        return Map.copyOf(counts);
+        return java.util.Collections.unmodifiableMap(new LinkedHashMap<>(counts));
     }
 }

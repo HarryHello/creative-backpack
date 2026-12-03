@@ -12,10 +12,16 @@ public final class BackpackKey {
     private BackpackKey() {}
     public static final KeyMapping OPEN_KEY = new KeyMapping("key.creative_backpack.open",
         InputConstants.Type.KEYSYM, org.lwjgl.glfw.GLFW.GLFW_KEY_B, "key.categories.creative_backpack");
+    public static final KeyMapping STASH_KEY = new KeyMapping("key.creative_backpack.stash",
+        InputConstants.Type.KEYSYM, org.lwjgl.glfw.GLFW.GLFW_KEY_G, "key.categories.creative_backpack");
     private static Consumer<Action> transport;
+
+    static boolean connected() { return transport != null; }
 
     public static void tick(Minecraft game, boolean connected, Consumer<Action> send) {
         transport = connected && game.player != null ? send : null;
+        BackpackPanel.tick(game.screen);
+        while (STASH_KEY.consumeClick()) {}
         while (OPEN_KEY.consumeClick()) {
             if (transport == null || game.gameMode == null || game.screen != null
                 || game.gameMode.getPlayerMode() != GameType.SURVIVAL) continue;
@@ -30,6 +36,7 @@ public final class BackpackKey {
     public static void stock(Stock stock) {
         var game = Minecraft.getInstance();
         game.execute(() -> {
+            if (BackpackPanel.accept(stock)) return;
             if (stock.kind() == SHOW) {
                 if (transport == null || game.player == null || game.gameMode == null
                     || game.gameMode.getPlayerMode() != GameType.SURVIVAL
@@ -40,7 +47,7 @@ public final class BackpackKey {
                 game.setScreen(new BackpackScreen(game.player, stock.session(), BackpackKey::send));
             } else if (game.screen instanceof BackpackScreen screen && screen.session() == stock.session()) {
                 if (stock.kind() == HIDE) screen.onClose();
-                else if (stock.kind() == STOCK) screen.accept(stock);
+                else screen.accept(stock);
             }
         });
     }

@@ -41,6 +41,12 @@ public final class BackpackStorageTest {
     private static void verify(Path directory) throws Exception {
         var registries = RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY);
         var stone = new StackKey(new ItemStack(Items.STONE));
+        var pristine = new ItemStack(Items.DIAMOND_PICKAXE);
+        check(!new StackKey(pristine).individual(), "pristine equipment can be packed as a count");
+        var used = pristine.copy();
+        used.setDamageValue(5);
+        check(new StackKey(used).individual(), "modified equipment has individual slots");
+        check(!new StackKey(pristine).equals(new StackKey(used)), "modified gear never aliases a plain item");
         UUID owner = UUID.randomUUID();
         String personal = BackpackStorage.fileId(BackpackId.personal(owner));
         String shared = BackpackStorage.fileId(BackpackId.shared(owner));

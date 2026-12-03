@@ -4,6 +4,8 @@ import java.math.BigInteger;
 import com.mojang.logging.LogUtils;
 import java.util.Collections;
 import java.util.Map;
+import java.util.Locale;
+import net.minecraft.core.registries.BuiltInRegistries;
 import java.util.WeakHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BiConsumer;
@@ -13,6 +15,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import org.slf4j.Logger;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.GameType;
 import static io.github.harryhello.creativebackpack.BackpackPackets.*;
@@ -23,7 +26,7 @@ public final class BackpackServer {
     private static final Map<ServerPlayer, Session> SESSIONS = Collections.synchronizedMap(new WeakHashMap<>());
     private static volatile Predicate<ServerPlayer> connected = player -> false;
     private static volatile BiConsumer<ServerPlayer, Stock> transport = (player, stock) -> {};
-    private record Session(BackpackId id, long token, BackpackStorage data, Predicate<ServerPlayer> guard) {}
+    private record Session(BackpackId id, long token, BackpackStorage data, Predicate<ServerPlayer> guard, AbstractContainerMenu menu, boolean panel) {}
 
     private BackpackServer() {}
 
@@ -39,25 +42,38 @@ public final class BackpackServer {
     }
 
     public static boolean open(ServerPlayer player, BackpackId id, Predicate<ServerPlayer> guard) {
+        return open(player, id, guard, player.containerMenu != player.inventoryMenu);
+    }
+
+    public static boolean open(ServerPlayer player, BackpackId id, Predicate<ServerPlayer> guard, boolean panel) {
         var server = player.serverLevel().getServer();
         if (!server.isSameThread()) throw new IllegalStateException("Call on the logical server thread");
-        if (!canUse(player, id, guard)) return false;
+        var menu = player.containerMenu;
+        if ((!panel && menu != player.inventoryMenu) || !canUse(player, id, guard, menu)) return false;
         var data = BackpackStorage.get(server, id);
         if (data == null) {
             player.displayClientMessage(Component.translatable("creative_backpack.unavailable"), true);
             return false;
         }
         long token = NEXT_SESSION.incrementAndGet();
-        SESSIONS.put(player, new Session(id, token, data, guard));
-        transport.accept(player, signal(SHOW, token));
-        data.ledger().snapshot().forEach((key, count) ->
-            transport.accept(player, new Stock(STOCK, token, key.stack(1), count.toString(), false)));
+        var session = new Session(id, token, data, guard, menu, panel);
+        SESSIONS.put(player, session);
+        transport.accept(player, new Stock(panel ? SHOW_PANEL : SHOW, token, ItemStack.EMPTY,
+            Integer.toString(menu.containerId), false));
+        if (!panel) {
+            data.ledger().snapshot().forEach((key, count) -> {
+                if (!key.individual())
+                    transport.accept(player, new Stock(STOCK, token, key.stack(1), count.toString(), false));
+            });
+        }
         return true;
     }
 
-    private static boolean canUse(ServerPlayer player, BackpackId id, Predicate<ServerPlayer> guard) {
+    private static boolean canUse(ServerPlayer player, BackpackId id, Predicate<ServerPlayer> guard,
+                                  AbstractContainerMenu menu) {
         if (!player.isAlive() || player.gameMode.getGameModeForPlayer() != GameType.SURVIVAL
-            || player.containerMenu != player.inventoryMenu || !connected.test(player)) return false;
+            || player.containerMenu != menu || !ContainerAccess.supports(menu)
+            || !menu.stillValid(player) || !connected.test(player)) return false;
         if (id.kind() == BackpackId.Kind.PERSONAL && !id.uuid().equals(player.getUUID())) return false;
         try {
             return guard.test(player);
@@ -78,8 +94,15 @@ public final class BackpackServer {
 
     /** All actions use the server-authorized session; packets cannot select a shared bag. */
     public static void handle(ServerPlayer player, Action action) {
-        if (action.kind() == OPEN) {
-            open(player, BackpackId.personal(player.getUUID()), ignored -> true);
+        if (action.kind() == OPEN || action.kind() == OPEN_PANEL) {
+            if (!BackpackPolicy.allowsDirectAccess()) return;
+            boolean panel = action.kind() == OPEN_PANEL;
+            if (panel && player.containerMenu.containerId != action.menuId()) return;
+            open(player, BackpackId.personal(player.getUUID()), ignored -> BackpackPolicy.allowsDirectAccess(), panel);
+            return;
+        }
+        if (action.kind() == STASH_SLOT) {
+            stashSlot(player, action);
             return;
         }
         var session = SESSIONS.get(player);
@@ -88,11 +111,15 @@ public final class BackpackServer {
             SESSIONS.remove(player);
             return;
         }
-        if (!canUse(player, session.id(), session.guard())) {
+        if (!canUse(player, session.id(), session.guard(), session.menu())) {
             revoke(player, session);
             return;
         }
-        var menu = player.inventoryMenu;
+        if (action.kind() == PANEL_PAGE || action.kind() == INDIVIDUAL_PAGE) {
+            if ((action.kind() == PANEL_PAGE) == session.panel()) sendPage(player, session, action.slot(), action.query());
+            return;
+        }
+        var menu = session.menu();
         var data = session.data();
         var ledger = data.ledger();
         if (action.stack().isEmpty()) return;
@@ -123,7 +150,7 @@ public final class BackpackServer {
             }
             case PICK_UP -> {
                 if (cursor.isEmpty()) {
-                    changed = ledger.pickUp(key, key.stack(1).getMaxStackSize(), action.rightClick(), n -> {
+                    changed = ledger.pickUp(key, key.individual() ? 1 : key.stack(1).getMaxStackSize(), action.rightClick(), n -> {
                         menu.setCarried(key.stack(n));
                         return n;
                     }) != 0;
@@ -136,18 +163,95 @@ public final class BackpackServer {
             // Uses vanilla carried-item and slot synchronization, including menu close handling.
             menu.broadcastChanges();
         }
-        String count = ledger.count(key).toString();
-        transport.accept(player, new Stock(STOCK, session.token(), key.stack(1), count, true));
-        if (changed) {
-            // Other authorized viewers see the same stock; the client never chooses the ID.
-            for (var viewer : player.serverLevel().getServer().getPlayerList().getPlayers()) {
-                if (viewer == player) continue;
-                var watching = SESSIONS.get(viewer);
-                if (watching == null || !watching.id().equals(session.id())) continue;
-                if (canUse(viewer, watching.id(), watching.guard())) {
-                    transport.accept(viewer, new Stock(STOCK, watching.token(), key.stack(1), count, false));
-                } else revoke(viewer, watching);
+        notifyStock(player, session.id(), data, key, changed);
+    }
+
+    private static void stashSlot(ServerPlayer player, Action action) {
+        var menu = player.containerMenu;
+        if (menu.containerId != action.menuId() || action.slot() < 0 || action.slot() >= menu.slots.size()
+            || action.stack().isEmpty() || !menu.getCarried().isEmpty()) return;
+        var bagSession = SESSIONS.get(player);
+        BackpackId id;
+        BackpackStorage data;
+        if (action.session() != 0) {
+            if (bagSession == null || !bagSession.panel() || bagSession.token() != action.session()
+                || !canUse(player, bagSession.id(), bagSession.guard(), bagSession.menu())) return;
+            id = bagSession.id();
+            data = bagSession.data();
+        } else {
+            // A closed panel never makes a shared bag the implicit destination.
+            id = BackpackId.personal(player.getUUID());
+            if (!BackpackPolicy.allowsDirectAccess() || !canUse(player, id, ignored -> true, menu)) return;
+            data = BackpackStorage.get(player.serverLevel().getServer(), id);
+            if (data == null) return;
+        }
+
+        var slot = menu.getSlot(action.slot());
+        var source = slot.getItem();
+        if (source.isEmpty() || source.getCount() != action.stack().getCount()
+            || !ItemStack.isSameItemSameComponents(source, action.stack())
+            || !ContainerAccess.canStash(player, menu, slot)) return;
+        var moved = slot.safeTake(source.getCount(), source.getCount(), player);
+        if (moved.isEmpty()) return;
+        var key = new StackKey(moved);
+        data.ledger().deposit(key, BigInteger.valueOf(moved.getCount()));
+        data.setDirty();
+        menu.broadcastChanges();
+        notifyStock(player, id, data, key, true);
+    }
+
+    private static void notifyStock(ServerPlayer player, BackpackId id, BackpackStorage data, StackKey key, boolean changed) {
+        String count = data.ledger().count(key).toString();
+        for (var viewer : player.serverLevel().getServer().getPlayerList().getPlayers()) {
+            var session = SESSIONS.get(viewer);
+            if (session == null || !session.id().equals(id) || (viewer != player && !changed)) continue;
+            if (!canUse(viewer, session.id(), session.guard(), session.menu())) {
+                revoke(viewer, session);
+                continue;
+            }
+            if (session.panel() || key.individual()) {
+                transport.accept(viewer, new Stock(PAGE_CHANGED, session.token(), ItemStack.EMPTY, "", viewer == player));
+            } else {
+                transport.accept(viewer, new Stock(STOCK, session.token(), key.stack(1), count, viewer == player));
             }
         }
+    }
+
+    private static void sendPage(ServerPlayer player, Session session, int page, String query) {
+        int size = session.panel() ? 20 : 45;
+        String filter = query.strip().toLowerCase(Locale.ROOT);
+        if (page < 0) return;
+        BigInteger skip = BigInteger.valueOf((long) page * size);
+        int sent = 0;
+        boolean more = false;
+        transport.accept(player, new Stock(PAGE_START, session.token(), ItemStack.EMPTY, Integer.toString(page), false));
+        for (var entry : session.data().ledger().orderedEntries()) {
+            var key = entry.getKey();
+            if (!session.panel() && !key.individual()) continue;
+            if (!filter.isEmpty()) {
+                var sample = key.stack(1);
+                if (!BuiltInRegistries.ITEM.getKey(sample.getItem()).toString().contains(filter)
+                    && !sample.getHoverName().getString().toLowerCase(Locale.ROOT).contains(filter)) continue;
+            }
+            BigInteger slots = key.individual() ? entry.getValue() : BigInteger.ONE;
+            if (skip.compareTo(slots) >= 0) {
+                skip = skip.subtract(slots);
+                continue;
+            }
+            slots = slots.subtract(skip);
+            skip = BigInteger.ZERO;
+            int room = size - sent;
+            int rows = slots.min(BigInteger.valueOf(room)).intValueExact();
+            for (int row = 0; row < rows; row++) {
+                transport.accept(player, new Stock(PAGE_ITEM, session.token(), key.stack(1),
+                    key.individual() ? "1" : entry.getValue().toString(), false));
+            }
+            sent += rows;
+            if (slots.compareTo(BigInteger.valueOf(rows)) > 0) {
+                more = true;
+                break;
+            }
+        }
+        transport.accept(player, new Stock(PAGE_END, session.token(), ItemStack.EMPTY, Integer.toString(page), more));
     }
 }

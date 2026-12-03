@@ -9,6 +9,7 @@ import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 
 public final class FabricBackpack implements ModInitializer {
     @Override public void onInitialize() {
+        io.github.harryhello.creativebackpack.BackpackPolicy.load(net.fabricmc.loader.api.FabricLoader.getInstance().getConfigDir());
         PayloadTypeRegistry.playC2S().register(Action.TYPE, Action.CODEC);
         PayloadTypeRegistry.playS2C().register(Stock.TYPE, Stock.CODEC);
         BackpackServer.bindTransport(player -> ServerPlayNetworking.canSend(player, Stock.TYPE), ServerPlayNetworking::send);

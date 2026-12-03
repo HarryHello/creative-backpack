@@ -12,9 +12,10 @@ import net.minecraftforge.network.SimpleChannel;
 @Mod("creative_backpack")
 public final class ForgeBackpack {
     static final SimpleChannel CHANNEL = ChannelBuilder.named("creative_backpack:network")
-        .networkProtocolVersion(3).simpleChannel();
+        .networkProtocolVersion(4).simpleChannel();
 
     public ForgeBackpack() {
+        io.github.harryhello.creativebackpack.BackpackPolicy.load(net.minecraftforge.fml.loading.FMLPaths.CONFIGDIR.get());
         CHANNEL.messageBuilder(Action.class, NetworkDirection.PLAY_TO_SERVER).codec(Action.CODEC)
             .consumerMainThread((action, context) -> {
                 var player = context.getSender();

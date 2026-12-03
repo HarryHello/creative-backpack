@@ -11,10 +11,13 @@ import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
 
 @Mod("creative_backpack")
 public final class NeoBackpack {
-    public NeoBackpack(IEventBus events) { events.addListener(NeoBackpack::payloads); }
+    public NeoBackpack(IEventBus events) {
+        io.github.harryhello.creativebackpack.BackpackPolicy.load(net.neoforged.fml.loading.FMLPaths.CONFIGDIR.get());
+        events.addListener(NeoBackpack::payloads);
+    }
 
     private static void payloads(RegisterPayloadHandlersEvent event) {
-        var registrar = event.registrar("3");
+        var registrar = event.registrar("4");
         registrar.playToServer(Action.TYPE, Action.CODEC, (action, context) -> {
             if (context.player() instanceof ServerPlayer player)
                 BackpackServer.handle(player, action);

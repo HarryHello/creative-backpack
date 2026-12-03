@@ -24,4 +24,8 @@ public final class BackpackAccess {
     public static boolean open(ServerPlayer player, BackpackId id, Predicate<ServerPlayer> guard) {
         return BackpackServer.open(player, Objects.requireNonNull(id), Objects.requireNonNull(guard));
     }
+    /** Use the existing supported container screen, including the survival inventory. */
+    public static boolean openPanel(ServerPlayer player, BackpackId id, Predicate<ServerPlayer> guard) {
+        return BackpackServer.open(player, Objects.requireNonNull(id), Objects.requireNonNull(guard), true);
+    }
 }
