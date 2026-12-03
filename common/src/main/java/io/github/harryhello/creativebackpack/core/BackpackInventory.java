@@ -44,13 +44,9 @@ public final class BackpackInventory<K> {
         return accepted;
     }
 
-    /** Right-click takes the larger half of one visible stack, never half the ledger. */
-    public int pickUp(K key, int maxStackSize, boolean split, IntUnaryOperator insert) {
-        if (maxStackSize <= 0) throw new IllegalArgumentException("Invalid stack size");
-        int visible = count(key).min(BigInteger.valueOf(maxStackSize)).intValueExact();
-        if (visible == 0) return 0;
-        int amount = split ? (visible - 1) / 2 + 1 : visible;
-        return withdraw(key, amount, maxStackSize, insert);
+    /** Catalog right-click requests exactly one item; left-click requests one legal stack. */
+    public int pickUp(K key, int maxStackSize, boolean single, IntUnaryOperator insert) {
+        return withdraw(key, single ? 1 : maxStackSize, maxStackSize, insert);
     }
 
     public Map<K, BigInteger> snapshot() {

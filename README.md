@@ -12,13 +12,15 @@ inventory, with armor, offhand, 2×2 crafting, and the recipe book instead of a
 creative deletion slot. They share the real survival cursor.
 
 - With an empty cursor, left-click a catalog item to pick up at most one legal
-  stack, or right-click to take the larger half of that stack.
+  stack, or right-click to take one item. The real survival slots keep vanilla controls.
 - To store items, pick them up normally and click anywhere in a catalog grid:
   left-click stores the carried stack, right-click stores one. Shift-click a
   quickbar item in a catalog tab as a shortcut. Storage indexes the actual item,
   regardless of which catalog cell is clicked.
 - Zero-stock item icons are translucent without altering the slot background;
-  nonzero counts appear at the lower right.
+  nonzero counts appear at the lower right. Labels keep up to one decimal
+  digit (truncated, not rounded up), using k/M/B/T and scientific notation
+  above the trillions.
   Hover over an item for its exact count. Mod-added tabs populate automatically;
   page arrows appear if they do not fit. The saved-hotbar tab is a finite-stock
   preview, not a creative save/load or item-copy shortcut.

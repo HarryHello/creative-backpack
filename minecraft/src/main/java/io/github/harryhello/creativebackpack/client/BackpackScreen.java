@@ -10,6 +10,7 @@ import java.util.function.Consumer;
 import net.minecraft.Util;
 import org.lwjgl.glfw.GLFW;
 import io.github.harryhello.creativebackpack.StackKey;
+import io.github.harryhello.creativebackpack.core.StockCountLabel;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.inventory.InventoryScreen;
@@ -274,9 +275,12 @@ public final class BackpackScreen extends InventoryScreen {
                 if (count.signum() > 0) {
                     gui.renderItem(stack, x, y);
                     gui.pose().pushPose();
-                    gui.pose().translate(0f, 0f, 220f);
-                    String number = compact(count);
-                    gui.drawString(font, number, x + 17 - font.width(number), y + 9, 0xffffffff);
+                    String number = StockCountLabel.format(count);
+                    int labelWidth = font.width(number);
+                    float scale = Math.min(1f, 16f / (labelWidth + 1));
+                    gui.pose().translate(x + 17f, y + 18f, 220f);
+                    gui.pose().scale(scale, scale, 1f);
+                    gui.drawString(font, number, -labelWidth, -font.lineHeight, 0xffffffff);
                     gui.pose().popPose();
                 }
                 if (hit) { hovered = stack; hoveredCount = count; }
@@ -344,14 +348,6 @@ public final class BackpackScreen extends InventoryScreen {
     private StackKey catalogEntry(int cell) {
         int index = row * COLS + cell;
         return index >= items.size() ? null : items.get(index);
-    }
-
-    private static String compact(BigInteger number) {
-        String digits = number.toString();
-        if (digits.length() <= 3) return digits;
-        int tier = (digits.length() - 1) / 3;
-        String suffix = switch (tier) { case 1 -> "k"; case 2 -> "M"; case 3 -> "B"; case 4 -> "T"; default -> null; };
-        return suffix != null ? digits.substring(0, digits.length() - 3 * tier) + suffix : "1e" + (digits.length() - 1);
     }
 
     private boolean waitingForStock() { return Util.getMillis() < stockReplyDeadline; }

@@ -40,15 +40,31 @@ public final class BackpackInventoryTest {
         catch (IllegalArgumentException expected) { check(before.get(STONE).equals(pack.count(STONE)), "negative withdrawal mutated stock"); }
         var cursorStock = new BackpackInventory<Item>();
         cursorStock.deposit(STONE, enormous);
-        check(cursorStock.pickUp(STONE, 64, true, n -> n) == 32, "right-click halves one legal stack");
-        check(cursorStock.count(STONE).equals(enormous.subtract(BigInteger.valueOf(32))), "split pickup debits exact amount");
+        check(cursorStock.pickUp(STONE, 64, true, n -> n) == 1, "right-click takes one from a large stock");
+        check(cursorStock.count(STONE).equals(enormous.subtract(BigInteger.ONE)), "single pickup debits exactly one");
         check(cursorStock.pickUp(STONE, 64, false, n -> n) == 64, "left-click takes one legal stack");
         cursorStock.deposit(PICK_A, BigInteger.valueOf(5));
-        check(cursorStock.pickUp(PICK_A, 16, true, n -> n) == 3, "right-click rounds odd stock up");
+        check(cursorStock.pickUp(PICK_A, 16, true, n -> n) == 1, "right-click takes one from a partial stack");
         check(cursorStock.pickUp(PICK_A, 16, false, n -> 0) == 0, "rejected cursor leaves stock untouched");
-        check(cursorStock.count(PICK_A).equals(BigInteger.TWO), "rejected cursor preserves balance");
+        check(cursorStock.count(PICK_A).equals(BigInteger.valueOf(4)), "rejected cursor preserves balance");
         check(cursorStock.pickUp(PICK_B, 1, true, n -> n) == 0, "nothing can be picked up at zero stock");
+        label("0", "0");
+        label("999", "999");
+        label("1000", "1k");
+        label("1500", "1.5k");
+        label("1999", "1.9k");
+        label("999999", "999.9k");
+        label("1000000", "1M");
+        label("1250000", "1.2M");
+        label("3200000000", "3.2B");
+        label("7250000000000", "7.2T");
+        label("1500000000000000", "1.5e15");
+        label("10000000000000000000000000000000000000000", "1e40");
         System.out.printf("BackpackInventory: %d checks passed%n", checks);
+    }
+
+    private static void label(String count, String expected) {
+        check(StockCountLabel.format(new BigInteger(count)).equals(expected), "stock label " + count);
     }
 
     private static void check(boolean condition, String message) {
