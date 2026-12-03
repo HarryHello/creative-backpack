@@ -125,6 +125,49 @@ owner. Clients send actions for their current server-issued session only; they
 cannot choose an arbitrary storage ID. The API does not force-load chunks and
 does not include a block, recipe, removal API or permission system.
 
+### Multi-source views and operator commands
+
+`BackpackAccess.openView(player, view, entryGuard)` opens the full creative-style
+backpack from the normal inventory menu. Provide an ordered list of up to 16
+distinct `BackpackView.Source` entries (ID, optional display alias, permission
+callback) and an optional default deposit ID. The first occurrence wins on
+duplicate IDs. Sources may be personal, item-bound, or shared; a personal
+source is optional and can only belong to the viewing player. The server sends
+only visible stock and source labels. The tooltip distinguishes view-only
+quantities, and the top-left control cycles through authorized deposit targets.
+The view will not silently pick another destination if the current one stops
+allowing deposits. Stock is not copied or duplicated into a new store.
+
+Withdrawals use the live stock from extractable sources in the supplied order,
+up to one legal stack (one on right-click, or for independent variants). The
+server plans the full withdrawal before changing any bag or the cursor.
+Access is rechecked at each request and periodically while open. A view is not
+used as an aggregate source by recipe books, automatic pickup or item
+transport. Cross-bag changes are not an atomic disk commit across NBT files.
+
+Operator commands require permission level 3. A shared bag is addressed by
+its UUID; a personal bag uses `player-<uuid>`. Commands:
+
+- `/creativebackpack list [page]`, `inspect <bag> [page]`, `count <bag> <item>`
+- `/creativebackpack create [name]`, `rename <bag> <name>`, `clearname <bag>`
+- `/creativebackpack add|remove|set <bag> <item> <amount>` (vanilla item
+  argument, including data components; remove refuses an insufficient count)
+- `/creativebackpack delete <bag> confirm`, `restore <bag>` (archive and
+  restore; the ID, ACL and contents are preserved)
+- `/creativebackpack grant <bag> <player> read|insert|extract|both`,
+  `revoke <bag> <player>`, `permissions <bag> [page]`
+- `/creativebackpack view <source> [source ...]`: for an in-game survival
+  operator, opens a view that honors the operator's actual stored permissions.
+  Use `personal` for your own bag. The first source is the default deposit target
+  if it allows insertion.
+
+For example, create a bag named Public, copy its UUID, use `add <uuid>
+minecraft:stone 60`, grant yourself `both`, then use `view personal <uuid>`.
+Prefix each command above with `/creativebackpack`. ACL grants are opt-in for
+add-ons: use `BackpackAccess.storedPermission(player, id)` in your source
+callback, in addition to your own live possession/block/side checks.
+They do not override the permissions of other independently defined entry points.
+
 ### Automation (add-on API)
 
 A block opening a backpack is not automatically an item transport endpoint.

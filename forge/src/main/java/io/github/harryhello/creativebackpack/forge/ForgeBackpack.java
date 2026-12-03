@@ -12,7 +12,7 @@ import net.minecraftforge.network.SimpleChannel;
 @Mod("creative_backpack")
 public final class ForgeBackpack {
     static final SimpleChannel CHANNEL = ChannelBuilder.named("creative_backpack:network")
-        .networkProtocolVersion(6).simpleChannel();
+        .networkProtocolVersion(7).simpleChannel();
 
     public ForgeBackpack() {
         io.github.harryhello.creativebackpack.BackpackPolicy.load(net.minecraftforge.fml.loading.FMLPaths.CONFIGDIR.get());

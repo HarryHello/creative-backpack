@@ -19,5 +19,13 @@
   "creative_backpack.settings.recipe.off": "Recipe book uses backpack: OFF",
   "creative_backpack.settings.recipe.on": "Recipe book uses backpack: ON",
   "creative_backpack.settings.recipe.locked": "Recipe book: disabled by server",
-  "creative_backpack.settings.recipe.unknown": "Recipe book: join a world"
+  "creative_backpack.settings.recipe.unknown": "Recipe book: join a world",
+  "creative_backpack.view.personal": "Personal backpack",
+  "creative_backpack.view.shared": "Shared backpack %s",
+  "creative_backpack.view.deposit": "Deposit: %s",
+  "creative_backpack.view.no_target": "No deposit target",
+  "creative_backpack.view.cycle": "Click to switch deposit target",
+  "creative_backpack.view.amount": "%s: %s",
+  "creative_backpack.view.readonly": "%s: %s (view only)",
+  "creative_backpack.view.takeable": "Available to take: %s"
 }

@@ -15,6 +15,7 @@ import java.util.function.BooleanSupplier;
 import java.util.function.Predicate;
 import io.github.harryhello.creativebackpack.api.BackpackId;
 import io.github.harryhello.creativebackpack.api.BackpackTransfer;
+import io.github.harryhello.creativebackpack.api.BackpackView;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.TickTask;
@@ -53,6 +54,62 @@ public final class BackpackServer {
         return BackpackStorage.createShared(server);
     }
 
+    public static boolean openView(ServerPlayer player, BackpackView view, Predicate<ServerPlayer> entry) {
+        return MultiBackpackViews.open(player, view, entry);
+    }
+
+    public static boolean renameShared(MinecraftServer server, BackpackId id, String name, BooleanSupplier admin) {
+        if (!server.isSameThread()) throw new IllegalStateException("Call on the logical server thread");
+        if (id.kind() != BackpackId.Kind.SHARED || !allowsTransfer(admin)) return false;
+        var bag = BackpackStorage.existing(server, id);
+        if (bag == null) return false;
+        bag.displayName(name);
+        MultiBackpackViews.stockChanged(server, Set.of(id), Set.of());
+        return true;
+    }
+
+    public static BackpackView.Permission storedPermission(ServerPlayer player, BackpackId id) {
+        var server = player.serverLevel().getServer();
+        if (!server.isSameThread()) throw new IllegalStateException("Call on the logical server thread");
+        if (id.kind() == BackpackId.Kind.PERSONAL)
+            return id.uuid().equals(player.getUUID()) ? BackpackView.Permission.READ_WRITE : BackpackView.Permission.HIDDEN;
+        var bag = BackpackStorage.existing(server, id);
+        return bag == null ? BackpackView.Permission.HIDDEN : bag.permission(player.getUUID());
+    }
+
+    static void adminChanged(MinecraftServer server, BackpackId id, BackpackStorage data, StackKey key) {
+        var keys = key == null ? Set.<StackKey>of() : Set.of(key);
+        MultiBackpackViews.stockChanged(server, Set.of(id), keys);
+        for (var viewer : server.getPlayerList().getPlayers()) {
+            var session = SESSIONS.get(viewer);
+            if (session == null || !session.id().equals(id)) continue;
+            if (data.deleted() || !canUse(viewer, id, session.guard(), session.menu())) {
+                revoke(viewer, session);
+            } else if (key != null) {
+                if (session.panel() || key.individual()) transport.accept(viewer, signal(PAGE_CHANGED, session.token()));
+                else transport.accept(viewer, new Stock(STOCK, session.token(), key.stack(1), data.ledger().count(key).toString(), false));
+            }
+        }
+    }
+
+    static long nextToken() { return NEXT_SESSION.incrementAndGet(); }
+    static void forgetSingle(ServerPlayer player) { SESSIONS.remove(player); }
+    static void sendView(ServerPlayer player, Stock message) { transport.accept(player, message); }
+
+    static boolean viewEntryValid(ServerPlayer player, Predicate<ServerPlayer> guard, AbstractContainerMenu menu) {
+        return canUse(player, BackpackId.personal(player.getUUID()), guard, menu);
+    }
+
+    static BackpackView.Permission viewPermission(ServerPlayer player, BackpackView.Source source) {
+        try {
+            var result = source.permission().apply(player);
+            return result == null ? BackpackView.Permission.HIDDEN : result;
+        } catch (RuntimeException ex) {
+            LOGGER.warn("Creative Backpack add-on denied a view source after its guard failed", ex);
+            return BackpackView.Permission.HIDDEN;
+        }
+    }
+
     /** Implementation of BackpackAccess.beginTransfer. */
     public static Optional<BackpackTransfer> beginTransfer(MinecraftServer server, BackpackId id,
                                                            BooleanSupplier guard) {
@@ -62,7 +119,7 @@ public final class BackpackServer {
         if (bag == null) return Optional.empty();
         int tick = server.getTickCount();
         return Optional.of(new PendingBackpackTransfer(bag, server::isSameThread,
-            () -> server.getTickCount() == tick && allowsTransfer(guard),
+            () -> server.getTickCount() == tick && !bag.deleted() && allowsTransfer(guard),
             keys -> queueAutomationUpdate(server, id, bag, keys)));
     }
 
@@ -77,14 +134,15 @@ public final class BackpackServer {
 
     private static void queueAutomationUpdate(MinecraftServer server, BackpackId id, BackpackStorage bag,
                                               Set<StackKey> keys) {
-        if (SESSIONS.isEmpty() || !bag.queueStockUpdates(keys)) return;
+        if ((SESSIONS.isEmpty() && !MultiBackpackViews.hasSessions()) || !bag.queueStockUpdates(keys)) return;
         // No network or add-on callbacks while the caller is still applying its own half of the transfer.
         server.tell(new TickTask(server.getTickCount(), () -> {
             var updates = bag.drainStockUpdates();
+            MultiBackpackViews.stockChanged(server, Set.of(id), updates);
             for (var viewer : server.getPlayerList().getPlayers()) {
                 var session = SESSIONS.get(viewer);
                 if (session == null || !session.id().equals(id)) continue;
-                if (!canUse(viewer, id, session.guard(), session.menu())) {
+                if (bag.deleted() || !canUse(viewer, id, session.guard(), session.menu())) {
                     revoke(viewer, session);
                     continue;
                 }
@@ -116,7 +174,8 @@ public final class BackpackServer {
             player.displayClientMessage(Component.translatable("creative_backpack.unavailable"), true);
             return false;
         }
-        long token = NEXT_SESSION.incrementAndGet();
+        MultiBackpackViews.forget(player);
+        long token = nextToken();
         var session = new Session(id, token, data, guard, menu, panel);
         SESSIONS.put(player, session);
         transport.accept(player, new Stock(panel ? SHOW_PANEL : SHOW, token, ItemStack.EMPTY,
@@ -187,14 +246,14 @@ public final class BackpackServer {
     record RecipeAccess(BackpackId id, BackpackStorage data) {}
 
     static RecipeAccess recipeAccess(ServerPlayer player, RecipeBookMenu<?, ?> menu) {
-        if (!BackpackPolicy.allowsRecipeBook()) return null;
+        if (!BackpackPolicy.allowsRecipeBook() || MultiBackpackViews.active(player)) return null;
         var personal = BackpackId.personal(player.getUUID());
         var storage = player.serverLevel().getServer();
         var preferences = BackpackStorage.existing(storage, personal);
         if (preferences != null && !preferences.recipeInputsEnabled()) return null;
         var panel = SESSIONS.get(player);
         if (panel != null && panel.panel() && panel.menu() == menu) {
-            return canUse(player, panel.id(), panel.guard(), menu) ? new RecipeAccess(panel.id(), panel.data()) : null;
+            return !panel.data().deleted() && canUse(player, panel.id(), panel.guard(), menu) ? new RecipeAccess(panel.id(), panel.data()) : null;
         }
         if (!BackpackPolicy.allowsDirectAccess() || !canUse(player, personal, ignored -> true, menu)) return null;
         return preferences == null ? null : new RecipeAccess(personal, preferences);
@@ -256,6 +315,7 @@ public final class BackpackServer {
 
     /** All actions use the server-authorized session; packets cannot select a shared bag. */
     public static void handle(ServerPlayer player, Action action) {
+        if (action.session() != 0 && MultiBackpackViews.handle(player, action)) return;
         if (action.kind() == GET_RECIPE_SETTINGS || action.kind() == SET_RECIPE_SETTINGS) {
             recipeSettings(player, action);
             return;
@@ -276,7 +336,7 @@ public final class BackpackServer {
             return;
         }
         if (action.kind() == STASH_SLOT) {
-            stashSlot(player, action);
+            if (!MultiBackpackViews.active(player)) stashSlot(player, action);
             return;
         }
         var session = SESSIONS.get(player);
@@ -285,7 +345,7 @@ public final class BackpackServer {
             SESSIONS.remove(player);
             return;
         }
-        if (!canUse(player, session.id(), session.guard(), session.menu())) {
+        if (session.data().deleted() || !canUse(player, session.id(), session.guard(), session.menu())) {
             revoke(player, session);
             return;
         }
@@ -348,7 +408,7 @@ public final class BackpackServer {
         BackpackId id;
         BackpackStorage data;
         if (action.session() != 0) {
-            if (bagSession == null || !bagSession.panel() || bagSession.token() != action.session()
+            if (bagSession == null || bagSession.data().deleted() || !bagSession.panel() || bagSession.token() != action.session()
                 || !canUse(player, bagSession.id(), bagSession.guard(), bagSession.menu())) return;
             id = bagSession.id();
             data = bagSession.data();
@@ -375,11 +435,20 @@ public final class BackpackServer {
     }
 
     private static void notifyStock(ServerPlayer player, BackpackId id, BackpackStorage data, StackKey key, boolean changed, boolean response) {
+        if (changed) MultiBackpackViews.stockChanged(player.serverLevel().getServer(), Set.of(id), Set.of(key));
+        notifySingle(player, id, data, key, changed, response);
+    }
+
+    static void singleStockChanged(ServerPlayer player, BackpackId id, BackpackStorage data, StackKey key) {
+        notifySingle(player, id, data, key, true, false);
+    }
+
+    private static void notifySingle(ServerPlayer player, BackpackId id, BackpackStorage data, StackKey key, boolean changed, boolean response) {
         String count = data.ledger().count(key).toString();
         for (var viewer : player.serverLevel().getServer().getPlayerList().getPlayers()) {
             var session = SESSIONS.get(viewer);
             if (session == null || !session.id().equals(id) || (viewer != player && !changed)) continue;
-            if (!canUse(viewer, session.id(), session.guard(), session.menu())) {
+            if (data.deleted() || !canUse(viewer, session.id(), session.guard(), session.menu())) {
                 revoke(viewer, session);
                 continue;
             }

@@ -11,11 +11,15 @@ import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.WeakHashMap;
+import java.util.Comparator;
 import io.github.harryhello.creativebackpack.api.BackpackId;
+import io.github.harryhello.creativebackpack.api.BackpackView;
 import io.github.harryhello.creativebackpack.core.BackpackInventory;
 import net.minecraft.SharedConstants;
 import net.minecraft.core.HolderLookup;
@@ -40,6 +44,7 @@ final class BackpackStorage extends SavedData {
     static final DataFixTypes DATA_FIX = DataFixTypes.SAVED_DATA_COMMAND_STORAGE;
     private static final Factory<BackpackStorage> FACTORY =
         new Factory<>(BackpackStorage::new, BackpackStorage::load, DATA_FIX);
+    private static final Map<MinecraftServer, Set<BackpackId>> KNOWN = new WeakHashMap<>();
     private final BackpackInventory<StackKey> ledger = new BackpackInventory<>();
     private final List<CompoundTag> unresolved = new ArrayList<>();
 
@@ -55,6 +60,66 @@ final class BackpackStorage extends SavedData {
         var updates = new LinkedHashSet<>(stockUpdates);
         stockUpdates.clear();
         return updates;
+    }
+
+    private String displayName = "";
+    String displayName() { return displayName; }
+    void displayName(String value) {
+        if (!displayName.equals(value)) {
+            displayName = value;
+            setDirty();
+        }
+    }
+
+    private boolean deleted;
+    private final Map<UUID, BackpackView.Permission> permissions = new LinkedHashMap<>();
+
+    boolean deleted() { return deleted; }
+    void deleted(boolean value) {
+        if (deleted != value) { deleted = value; setDirty(); }
+    }
+
+    BackpackView.Permission permission(UUID uuid) {
+        return permissions.getOrDefault(uuid, BackpackView.Permission.HIDDEN);
+    }
+
+    void permission(UUID uuid, BackpackView.Permission value) {
+        if (permission(uuid).equals(value)) return;
+        if (value.visible()) permissions.put(uuid, value);
+        else permissions.remove(uuid);
+        setDirty();
+    }
+
+    Map<UUID, BackpackView.Permission> permissions() { return Map.copyOf(permissions); }
+
+    private static void remember(MinecraftServer server, BackpackId id) {
+        KNOWN.computeIfAbsent(server, ignored -> new LinkedHashSet<>()).add(id);
+    }
+
+    static List<BackpackId> addresses(MinecraftServer server) throws IOException {
+        var result = new LinkedHashSet<>(KNOWN.getOrDefault(server, Set.of()));
+        Path directory = filePath(server, "unused").getParent();
+        if (Files.isDirectory(directory)) try (var paths = Files.list(directory)) {
+            paths.filter(Files::isRegularFile).forEach(path -> {
+                var name = path.getFileName().toString();
+                if (!name.endsWith(".dat")) return;
+                for (var kind : BackpackId.Kind.values()) {
+                    String prefix = kind == BackpackId.Kind.PERSONAL ? "creative_backpack_player_" : "creative_backpack_shared_";
+                    if (!name.startsWith(prefix)) continue;
+                    try { result.add(new BackpackId(kind, UUID.fromString(name.substring(prefix.length(), name.length() - 4)))); }
+                    catch (IllegalArgumentException ignored) {}
+                }
+            });
+        }
+        if (Files.exists(filePath(server, LEGACY_NAME))) {
+            var legacy = server.overworld().getDataStorage().get(Legacy.FACTORY, LEGACY_NAME);
+            if (legacy != null) for (var scope : legacy.entries.keySet()) {
+                if (!scope.startsWith("player/")) continue;
+                try { result.add(BackpackId.personal(UUID.fromString(scope.substring(7)))); }
+                catch (IllegalArgumentException ignored) {}
+            }
+        }
+        return result.stream().sorted(Comparator.comparing(BackpackId::kind).thenComparing(BackpackId::uuid)).toList();
     }
 
     private boolean autoPickup;
@@ -86,17 +151,30 @@ final class BackpackStorage extends SavedData {
         var bag = new BackpackStorage();
         bag.setDirty();
         storage.set(fileId(id), bag);
+        remember(server, id);
         return id;
     }
 
+    static BackpackStorage existingRaw(MinecraftServer server, BackpackId id) {
+        var data = server.overworld().getDataStorage().get(FACTORY, fileId(id));
+        if (data != null) remember(server, id);
+        return data;
+    }
+
     static BackpackStorage existing(MinecraftServer server, BackpackId id) {
-        return server.overworld().getDataStorage().get(FACTORY, fileId(id));
+        var data = existingRaw(server, id);
+        return data == null || data.deleted() ? null : data;
     }
 
     static BackpackStorage get(MinecraftServer server, BackpackId id) {
+        var data = getRaw(server, id);
+        return data == null || data.deleted() ? null : data;
+    }
+
+    static BackpackStorage getRaw(MinecraftServer server, BackpackId id) {
         var storage = server.overworld().getDataStorage();
         String name = fileId(id);
-        var current = storage.get(FACTORY, name);
+        var current = existingRaw(server, id);
         if (current != null) return current;
         // Do not reseed from the legacy file after a failed read of an existing shard.
         if (Files.exists(filePath(server, name))) {
@@ -108,6 +186,7 @@ final class BackpackStorage extends SavedData {
             ? fromLegacy(storage, id.uuid(), server.registryAccess()) : new BackpackStorage();
         if (bag == null) return null;
         storage.set(name, bag);
+        remember(server, id);
         return bag;
     }
 
@@ -135,6 +214,13 @@ final class BackpackStorage extends SavedData {
         if (tag.getInt("schema") != 1) throw new IllegalArgumentException("Unknown Creative Backpack shard schema");
         var bag = new BackpackStorage();
         bag.autoPickup = tag.getBoolean("autoPickup");
+        bag.displayName = BackpackView.normalizeName(tag.getString("displayName"));
+        bag.deleted = tag.getBoolean("deleted");
+        for (var raw : tag.getList("permissions", Tag.TAG_COMPOUND)) {
+            if (raw instanceof CompoundTag row && row.hasUUID("player"))
+                bag.permissions.put(row.getUUID("player"), new BackpackView.Permission(true,
+                    row.getBoolean("extract"), row.getBoolean("insert")));
+        }
         bag.recipeInputsOff = tag.getBoolean("recipeInputsOff");
         for (Tag raw : entryList(tag)) {
             if (!(raw instanceof CompoundTag entry)) throw new IllegalArgumentException("Invalid backpack entry");
@@ -174,6 +260,19 @@ final class BackpackStorage extends SavedData {
         });
         tag.putInt("schema", 1);
         tag.putBoolean("autoPickup", autoPickup);
+        if (!displayName.isEmpty()) tag.putString("displayName", displayName);
+        if (deleted) tag.putBoolean("deleted", true);
+        if (!permissions.isEmpty()) {
+            var acl = new ListTag();
+            permissions.forEach((uuid, permission) -> {
+                var row = new CompoundTag();
+                row.putUUID("player", uuid);
+                row.putBoolean("extract", permission.extract());
+                row.putBoolean("insert", permission.insert());
+                acl.add(row);
+            });
+            tag.put("permissions", acl);
+        }
         tag.putBoolean("recipeInputsOff", recipeInputsOff);
         tag.put("entries", entries);
         return tag;

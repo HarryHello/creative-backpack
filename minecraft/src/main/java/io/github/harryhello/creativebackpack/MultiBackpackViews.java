@@ -1,0 +1,293 @@
+package io.github.harryhello.creativebackpack;
+
+import java.math.BigInteger;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.WeakHashMap;
+import java.util.function.Predicate;
+import io.github.harryhello.creativebackpack.api.BackpackId;
+import io.github.harryhello.creativebackpack.api.BackpackView;
+import io.github.harryhello.creativebackpack.api.BackpackView.Permission;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.inventory.AbstractContainerMenu;
+import static io.github.harryhello.creativebackpack.BackpackPackets.*;
+
+/** Logical-server-only projections. Only snapshots of explicitly visible sources are sent. */
+final class MultiBackpackViews {
+    private static final Map<ServerPlayer, Session> SESSIONS = new WeakHashMap<>();
+    record Visible(int index, BackpackId id, BackpackStorage bag, String name, Permission permission) {}
+
+    private static final class Session {
+        final BackpackView view;
+        final Predicate<ServerPlayer> entry;
+        final AbstractContainerMenu menu;
+        final long token;
+        List<Visible> sources = List.of();
+        int destination = -1;
+        int lastLookupTick = Integer.MIN_VALUE;
+        int lastPageTick = Integer.MIN_VALUE;
+        Session(BackpackView view, Predicate<ServerPlayer> entry, AbstractContainerMenu menu, long token) {
+            this.view = view; this.entry = entry; this.menu = menu; this.token = token;
+        }
+    }
+
+    private MultiBackpackViews() {}
+
+    static boolean active(ServerPlayer player) { return SESSIONS.containsKey(player); }
+    static boolean hasSessions() { return !SESSIONS.isEmpty(); }
+    static void forget(ServerPlayer player) { SESSIONS.remove(player); }
+
+    static boolean open(ServerPlayer player, BackpackView view, Predicate<ServerPlayer> entry) {
+        var server = player.serverLevel().getServer();
+        if (!server.isSameThread()) throw new IllegalStateException("Call on the logical server thread");
+        var menu = player.containerMenu;
+        if (menu != player.inventoryMenu || !BackpackServer.viewEntryValid(player, entry, menu)) return false;
+        var session = new Session(view, entry, menu, BackpackServer.nextToken());
+        session.sources = visible(player, view, true);
+        if (session.sources.isEmpty()) return false;
+        if (view.defaultDeposit() == null) {
+            session.destination = session.sources.stream().filter(x -> x.permission().insert())
+                .mapToInt(Visible::index).findFirst().orElse(-1);
+        } else {
+            session.destination = session.sources.stream().filter(x -> x.id().equals(view.defaultDeposit()) && x.permission().insert())
+                .mapToInt(Visible::index).findFirst().orElse(-1);
+        }
+        BackpackServer.forgetSingle(player);
+        SESSIONS.put(player, session);
+        send(player, session, VIEW_SHOW, ItemStack.EMPTY, "", false);
+        snapshot(player, session);
+        return true;
+    }
+
+    private static List<Visible> visible(ServerPlayer player, BackpackView view, boolean createPersonal) {
+        var sources = new ArrayList<Visible>();
+        var server = player.serverLevel().getServer();
+        for (int i = 0; i < view.sources().size(); i++) {
+            var source = view.sources().get(i);
+            var id = source.id();
+            boolean personal = id.kind() == BackpackId.Kind.PERSONAL;
+            if (personal && !id.uuid().equals(player.getUUID())) continue;
+            var permission = BackpackServer.viewPermission(player, source);
+            if (!permission.visible()) continue;
+            var bag = personal && createPersonal ? BackpackStorage.get(server, id) : BackpackStorage.existing(server, id);
+            if (bag == null) continue;
+            var name = source.alias().isEmpty() ? bag.displayName() : source.alias();
+            sources.add(new Visible(i, id, bag, name, permission));
+        }
+        return List.copyOf(sources);
+    }
+
+    private static boolean refresh(ServerPlayer player, Session session) {
+        if (!BackpackServer.viewEntryValid(player, session.entry, session.menu)) {
+            hide(player, session);
+            return false;
+        }
+        var sources = visible(player, session.view, false);
+        if (sources.isEmpty()) {
+            hide(player, session);
+            return false;
+        }
+        if (!session.sources.equals(sources)) {
+            session.sources = sources;
+            // Never silently switch a deposit to a different bag when permissions change.
+            if (depositSource(session) == null) session.destination = -1;
+            snapshot(player, session);
+        }
+        return true;
+    }
+
+    private static void hide(ServerPlayer player, Session session) {
+        SESSIONS.remove(player);
+        send(player, session, HIDE, ItemStack.EMPTY, "", false);
+    }
+
+    private static Visible depositSource(Session session) {
+        for (var s : session.sources)
+            if (s.index() == session.destination && s.permission().insert()) return s;
+        return null;
+    }
+
+    private static void snapshot(ServerPlayer player, Session session) {
+        send(player, session, VIEW_RESET, ItemStack.EMPTY, "", false);
+        for (var s : session.sources) {
+            String labelType = !s.name().isEmpty() ? "n" : s.id().kind() == BackpackId.Kind.PERSONAL ? "p" : "s";
+            String flags = (s.permission().extract() ? "1" : "0") + (s.permission().insert() ? "1" : "0");
+            send(player, session, VIEW_SOURCE, ItemStack.EMPTY,
+                s.index() + "\n" + flags + "\n" + labelType + "\n" + s.name(), false);
+        }
+        aggregate(session.sources, false).forEach((key, count) ->
+            send(player, session, STOCK, key.stack(1), count.toString(), false));
+        send(player, session, VIEW_END, ItemStack.EMPTY, Integer.toString(session.destination), false);
+        send(player, session, PAGE_CHANGED, ItemStack.EMPTY, "", false);
+    }
+
+    static Map<StackKey, BigInteger> aggregate(List<Visible> sources, boolean independent) {
+        var counts = new LinkedHashMap<StackKey, BigInteger>();
+        for (var source : sources) for (var entry : source.bag().ledger().orderedEntries()) {
+            if (entry.getKey().individual() == independent)
+                counts.merge(entry.getKey(), entry.getValue(), BigInteger::add);
+        }
+        return counts;
+    }
+
+    private static BigInteger total(Session session, StackKey key) {
+        var n = BigInteger.ZERO;
+        for (var s : session.sources) n = n.add(s.bag().ledger().count(key));
+        return n;
+    }
+
+    /** Plan against live balances, then apply without callbacks between ledgers. */
+    static Map<Visible, Integer> planWithdrawal(List<Visible> sources, StackKey key, int wanted) {
+        var plan = new LinkedHashMap<Visible, Integer>();
+        for (var source : sources) {
+            if (wanted == 0) break;
+            if (!source.permission().extract()) continue;
+            int n = source.bag().ledger().count(key).min(BigInteger.valueOf(wanted)).intValueExact();
+            if (n > 0) {
+                plan.put(source, n);
+                wanted -= n;
+            }
+        }
+        return plan;
+    }
+
+    static boolean handle(ServerPlayer player, Action action) {
+        var session = SESSIONS.get(player);
+        if (session == null || session.token != action.session()) return false;
+        if (action.kind() == CLOSE) {
+            forget(player);
+            return true;
+        }
+        if (!refresh(player, session)) return true;
+        switch (action.kind()) {
+            case VIEW_POLL -> {}
+            case VIEW_SELECT -> {
+                for (var s : session.sources) {
+                    if (s.index() == action.slot() && s.permission().insert()) {
+                        session.destination = s.index();
+                        break;
+                    }
+                }
+                send(player, session, VIEW_END, ItemStack.EMPTY, Integer.toString(session.destination), true);
+            }
+            case VIEW_LOOKUP -> details(player, session, action.stack());
+            case INDIVIDUAL_PAGE -> {
+                int tick = player.serverLevel().getServer().getTickCount();
+                if (session.lastPageTick != tick) {
+                    session.lastPageTick = tick;
+                    page(player, session, action.slot(), action.query());
+                }
+            }
+            case DEPOSIT_CURSOR, DEPOSIT_HOTBAR, PICK_UP -> mutate(player, session, action);
+            default -> {}
+        }
+        return true;
+    }
+
+    private static void details(ServerPlayer player, Session session, ItemStack item) {
+        if (item.isEmpty()) return;
+        int tick = player.serverLevel().getServer().getTickCount();
+        if (session.lastLookupTick == tick) return;
+        session.lastLookupTick = tick;
+        var key = new StackKey(item);
+        var out = new StringBuilder();
+        for (var s : session.sources) {
+            var count = s.bag().ledger().count(key);
+            if (count.signum() > 0) out.append(s.index()).append(':').append(count).append(';');
+        }
+        send(player, session, VIEW_DETAIL, key.stack(1), out.toString(), false);
+    }
+
+    private static void mutate(ServerPlayer player, Session session, Action action) {
+        if (action.stack().isEmpty()) return;
+        var key = new StackKey(action.stack());
+        var cursor = session.menu.getCarried();
+        var changed = new ArrayList<Visible>();
+        if (action.kind() == PICK_UP && cursor.isEmpty()) {
+            int wanted = action.rightClick() || key.individual() ? 1 : key.stack(1).getMaxStackSize();
+            var plan = planWithdrawal(session.sources, key, wanted);
+            int amount = 0;
+            for (var entry : plan.entrySet()) {
+                var source = entry.getKey();
+                source.bag().ledger().applyDeltas(Map.of(key, BigInteger.valueOf(-entry.getValue())));
+                amount += entry.getValue();
+                changed.add(source);
+            }
+            if (amount > 0) session.menu.setCarried(key.stack(amount));
+        } else if (action.kind() != PICK_UP) {
+            var dest = depositSource(session);
+            var inventory = player.getInventory();
+            boolean fromCursor = action.kind() == DEPOSIT_CURSOR;
+            var stack = fromCursor ? cursor : cursor.isEmpty() && action.slot() >= 0 && action.slot() < 9
+                ? inventory.getItem(action.slot()) : ItemStack.EMPTY;
+            if (dest != null && !stack.isEmpty() && key.equals(new StackKey(stack))) {
+                int n = action.rightClick() ? 1 : stack.getCount();
+                if (fromCursor) session.menu.setCarried(stack.copyWithCount(stack.getCount() - n));
+                else {
+                    inventory.removeItem(action.slot(), n);
+                    inventory.setChanged();
+                }
+                dest.bag().ledger().deposit(key, BigInteger.valueOf(n));
+                changed.add(dest);
+            }
+        }
+        for (var s : changed) s.bag().setDirty();
+        if (!changed.isEmpty()) {
+            session.menu.broadcastChanges();
+            for (var s : changed) BackpackServer.singleStockChanged(player, s.id(), s.bag(), key);
+            stockChanged(player.serverLevel().getServer(), changed.stream().map(Visible::id)
+                .collect(java.util.stream.Collectors.toSet()), Set.of(key));
+        }
+        send(player, session, VIEW_ACK, key.stack(1), "", false);
+    }
+
+    static void stockChanged(MinecraftServer server, Set<BackpackId> ids, Set<StackKey> keys) {
+        for (var viewer : server.getPlayerList().getPlayers()) {
+            var session = SESSIONS.get(viewer);
+            if (session == null || session.view.sources().stream().noneMatch(s -> ids.contains(s.id()))) continue;
+            if (!refresh(viewer, session)) continue;
+            if (session.sources.stream().noneMatch(s -> ids.contains(s.id()))) continue;
+            boolean gear = false;
+            for (var key : keys) {
+                if (key.individual()) gear = true;
+                else send(viewer, session, STOCK, key.stack(1), total(session, key).toString(), false);
+            }
+            if (gear) send(viewer, session, PAGE_CHANGED, ItemStack.EMPTY, "", false);
+        }
+    }
+
+    private static void page(ServerPlayer player, Session session, int page, String query) {
+        if (page < 0) return;
+        var counts = aggregate(session.sources, true);
+        String filter = query.strip().toLowerCase(Locale.ROOT);
+        send(player, session, PAGE_START, ItemStack.EMPTY, Integer.toString(page), false);
+        BigInteger skip = BigInteger.valueOf((long) page * 45);
+        int sent = 0;
+        boolean more = false;
+        for (var entry : counts.entrySet()) {
+            var sample = entry.getKey().stack(1);
+            if (!filter.isEmpty() && !BuiltInRegistries.ITEM.getKey(sample.getItem()).toString().contains(filter)
+                && !sample.getHoverName().getString().toLowerCase(Locale.ROOT).contains(filter)) continue;
+            var slots = entry.getValue();
+            if (skip.compareTo(slots) >= 0) { skip = skip.subtract(slots); continue; }
+            slots = slots.subtract(skip);
+            skip = BigInteger.ZERO;
+            int rows = slots.min(BigInteger.valueOf(45 - sent)).intValueExact();
+            for (int i = 0; i < rows; i++) send(player, session, PAGE_ITEM, sample, "1", false);
+            sent += rows;
+            if (slots.compareTo(BigInteger.valueOf(rows)) > 0) { more = true; break; }
+        }
+        send(player, session, PAGE_END, ItemStack.EMPTY, Integer.toString(page), more);
+    }
+
+    private static void send(ServerPlayer player, Session session, int kind, ItemStack item, String data, boolean flag) {
+        BackpackServer.sendView(player, new Stock(kind, session.token, item, data, flag));
+    }
+}

@@ -96,14 +96,14 @@ public final class BackpackKey {
                 return;
             }
             if (BackpackPanel.accept(stock)) return;
-            if (stock.kind() == SHOW) {
+            if (stock.kind() == SHOW || stock.kind() == VIEW_SHOW) {
                 if (transport == null || game.player == null || game.gameMode == null
                     || game.gameMode.getPlayerMode() != GameType.SURVIVAL
                     || (game.screen != null && !(game.screen instanceof BackpackScreen))) {
                     send(new Action(CLOSE, stock.session(), 0, false, ItemStack.EMPTY));
                     return;
                 }
-                game.setScreen(new BackpackScreen(game.player, stock.session(), BackpackKey::send));
+                game.setScreen(new BackpackScreen(game.player, stock.session(), BackpackKey::send, stock.kind() == VIEW_SHOW));
             } else if (game.screen instanceof BackpackScreen screen && screen.session() == stock.session()) {
                 if (stock.kind() == HIDE) screen.onClose();
                 else screen.accept(stock);

@@ -5,6 +5,7 @@
   "package": "io.github.harryhello.creativebackpack.mixin",
   "mixins": [
     "ItemEntityPickupMixin",
+    "BackpackCommandsMixin",
     "ServerPlaceRecipeMixin"
   ],
   "injectors": {

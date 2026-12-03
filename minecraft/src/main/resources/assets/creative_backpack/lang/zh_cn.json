@@ -19,5 +19,13 @@
   "creative_backpack.settings.recipe.off": "合成书使用背包：关",
   "creative_backpack.settings.recipe.on": "合成书使用背包：开",
   "creative_backpack.settings.recipe.locked": "合成书取料：服务端禁用",
-  "creative_backpack.settings.recipe.unknown": "合成书取料：请先进入世界"
+  "creative_backpack.settings.recipe.unknown": "合成书取料：请先进入世界",
+  "creative_backpack.view.personal": "个人背包",
+  "creative_backpack.view.shared": "共享背包 %s",
+  "creative_backpack.view.deposit": "存入：%s",
+  "creative_backpack.view.no_target": "无存入目标",
+  "creative_backpack.view.cycle": "点击切换存入目标",
+  "creative_backpack.view.amount": "%s：%s",
+  "creative_backpack.view.readonly": "%s：%s（仅查看）",
+  "creative_backpack.view.takeable": "可取：%s"
 }

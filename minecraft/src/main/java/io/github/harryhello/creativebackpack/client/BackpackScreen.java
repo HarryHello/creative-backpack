@@ -34,6 +34,13 @@ public final class BackpackScreen extends InventoryScreen {
     private static final String SPRITES = "container/creative_inventory/";
     private final Consumer<Action> send;
     private final long session;
+    private final boolean multi;
+    private final Map<Integer, SourceLabel> sources = new LinkedHashMap<>();
+    private record SourceLabel(Component name, boolean extract, boolean insert) {}
+    private int destination = -1, viewPoll;
+    private StackKey detailKey;
+    private Map<Integer, BigInteger> detail = Map.of();
+    private long nextLookup, detailExpires;
     private final FadedItemLayer fadedItems = new FadedItemLayer();
     private final Map<StackKey, BigInteger> counts = new LinkedHashMap<>();
     private final List<CreativeModeTab[]> pages = new ArrayList<>();
@@ -47,10 +54,11 @@ public final class BackpackScreen extends InventoryScreen {
     private boolean catalogDirty, scrolling, navigationClick;
     private long stockReplyDeadline;
 
-    public BackpackScreen(Player player, long session, Consumer<Action> send) {
+    public BackpackScreen(Player player, long session, Consumer<Action> send, boolean multi) {
         super(player);
         this.session = session;
         this.send = send;
+        this.multi = multi;
     }
 
     long session() { return session; }
@@ -89,6 +97,10 @@ public final class BackpackScreen extends InventoryScreen {
             return;
         }
         super.containerTick();
+        if (multi && ++viewPoll >= 20) {
+            viewPoll = 0;
+            send.accept(new Action(VIEW_POLL, session, 0, false, ItemStack.EMPTY));
+        }
         if (individual() && stashQueryDirty && !waitingForStock()) askStashPage(0);
     }
 
@@ -172,6 +184,46 @@ public final class BackpackScreen extends InventoryScreen {
 
     public void accept(Stock message) {
         switch (message.kind()) {
+            case VIEW_RESET -> {
+                sources.clear();
+                counts.clear();
+                stashItems.clear();
+                destination = -1;
+                catalogDirty = true;
+                detailKey = null;
+                return;
+            }
+            case VIEW_SOURCE -> {
+                String[] parts = message.count().split("\n", 4);
+                if (parts.length != 4 || parts[1].length() != 2) return;
+                int i = Integer.parseInt(parts[0]);
+                Component name = switch (parts[2]) {
+                    case "p" -> Component.translatable("creative_backpack.view.personal");
+                    case "s" -> Component.translatable("creative_backpack.view.shared", i + 1);
+                    default -> Component.literal(parts[3]);
+                };
+                sources.put(i, new SourceLabel(name, parts[1].charAt(0) == '1', parts[1].charAt(1) == '1'));
+                return;
+            }
+            case VIEW_END -> {
+                destination = Integer.parseInt(message.count());
+                if (message.response()) stockReplyDeadline = 0;
+                return;
+            }
+            case VIEW_DETAIL -> {
+                if (message.stack().isEmpty()) return;
+                detailKey = new StackKey(message.stack());
+                var countsBySource = new LinkedHashMap<Integer, BigInteger>();
+                for (var pair : message.count().split(";")) {
+                    if (pair.isEmpty()) continue;
+                    int sep = pair.indexOf(':');
+                    countsBySource.put(Integer.parseInt(pair.substring(0, sep)), new BigInteger(pair.substring(sep + 1)));
+                }
+                detail = countsBySource;
+                detailExpires = Util.getMillis() + 1500;
+                return;
+            }
+            case VIEW_ACK -> { stockReplyDeadline = 0; return; }
             case PAGE_START -> { stashItems.clear(); return; }
             case PAGE_ITEM -> { stashItems.add(new StackKey(message.stack())); return; }
             case PAGE_END -> {
@@ -184,6 +236,7 @@ public final class BackpackScreen extends InventoryScreen {
                 return;
             }
             case PAGE_CHANGED -> {
+                if (multi) detailKey = null;
                 if (message.response()) stockReplyDeadline = 0;
                 if (individual()) askStashPage(stashPage);
                 return;
@@ -197,6 +250,7 @@ public final class BackpackScreen extends InventoryScreen {
             counts.clear();
         } else {
             var key = new StackKey(message.stack());
+            if (multi && key.equals(detailKey)) detailKey = null;
             var count = new BigInteger(message.count());
             if (count.signum() > 0) catalogDirty |= counts.put(key, count) == null;
             else catalogDirty |= counts.remove(key) != null;
@@ -278,7 +332,7 @@ public final class BackpackScreen extends InventoryScreen {
         if (survival()) super.renderBg(gui, tick, mx, my);
         else {
             gui.blit(current.getBackgroundTexture(), panelX(), panelY(), 0, 0, WIDTH, HEIGHT);
-            if (current.showTitle())
+            if (current.showTitle() && !multi)
                 gui.drawString(font, tabTitle(current), panelX() + 8, panelY() + 6, 0x404040, false);
             if (current.canScroll() && !individual())
                 gui.blitSprite(sprite(maxRow() == 0 ? "scroller_disabled" : "scroller"),
@@ -307,6 +361,14 @@ public final class BackpackScreen extends InventoryScreen {
             search.render(gui, mx, my, tick);
         }
         int left = panelX(), top = panelY();
+        boolean targetHover = false;
+        if (multi) {
+            targetHover = in(mx, my, left + 7, top + 3, 54, 13);
+            var label = targetLabel();
+            gui.fill(left + 7, top + 3, left + 61, top + 16, targetHover ? 0xffededed : 0xffd3d3d3);
+            gui.drawString(font, font.plainSubstrByWidth(label.getString(), 45), left + 9, top + 6, 0x404040, false);
+            gui.drawString(font, ">", left + 54, top + 6, 0x404040, false);
+        }
         if (individual()) {
             gui.drawString(font, "<", left + 136, top + 6, stashPage > 0 ? 0xff303030 : 0xff888888, false);
             gui.drawString(font, Long.toString((long) stashPage + 1), left + 148, top + 6, 0xff303030, false);
@@ -314,6 +376,7 @@ public final class BackpackScreen extends InventoryScreen {
         } else renderFadedCatalogItems(gui, left, top);
         ItemStack hovered = ItemStack.EMPTY;
         BigInteger hoveredCount = null;
+        StackKey hoveredStock = null;
         for (int i = 0; i < COLS * ROWS; i++) {
             int x = left + GRID_X + i % COLS * SLOT, y = top + GRID_Y + i / COLS * SLOT;
             var key = catalogEntry(i);
@@ -335,7 +398,7 @@ public final class BackpackScreen extends InventoryScreen {
                     gui.drawString(font, number, -labelWidth, -font.lineHeight, 0xffffffff);
                     gui.pose().popPose();
                 }
-                if (hit) { hovered = stack; hoveredCount = individual() ? null : count; }
+                if (hit) { hovered = stack; hoveredCount = individual() ? null : count; hoveredStock = key; }
             }
             if (hit) renderSlotHighlight(gui, x, y, 0);
         }
@@ -348,6 +411,8 @@ public final class BackpackScreen extends InventoryScreen {
             }
             if (in(mx, my, x - 1, y - 1, SLOT, SLOT)) {
                 hovered = stack;
+                hoveredStock = null;
+                hoveredCount = null;
                 renderSlotHighlight(gui, x, y, 0);
             }
         }
@@ -359,14 +424,45 @@ public final class BackpackScreen extends InventoryScreen {
             gui.renderItem(cursor, mx - 8, my - 8);
             gui.renderItemDecorations(font, cursor, mx - 8, my - 8);
             gui.pose().popPose();
+        } else if (targetHover) {
+            gui.renderComponentTooltip(font, List.of(targetLabel(),
+                Component.translatable("creative_backpack.view.cycle")), mx, my);
         } else if (!hovered.isEmpty()) {
-            if (hoveredCount == null) gui.renderTooltip(font, hovered, mx, my);
+            if (hoveredCount == null && (!multi || hoveredStock == null)) gui.renderTooltip(font, hovered, mx, my);
             else {
                 var info = new ArrayList<>(getTooltipFromContainerItem(hovered));
-                info.add(Component.translatable("creative_backpack.stored", hoveredCount.toString()));
+                if (hoveredCount != null) info.add(Component.translatable("creative_backpack.stored", hoveredCount.toString()));
+                if (multi && hoveredStock != null && (hoveredCount == null || hoveredCount.signum() > 0))
+                    appendBreakdown(info, hoveredStock);
                 gui.renderTooltip(font, info, hovered.getTooltipImage(), mx, my);
             }
         }
+    }
+
+    private Component targetLabel() {
+        var target = sources.get(destination);
+        return target == null ? Component.translatable("creative_backpack.view.no_target")
+            : Component.translatable("creative_backpack.view.deposit", target.name());
+    }
+
+    private void appendBreakdown(List<Component> tooltip, StackKey key) {
+        long now = Util.getMillis();
+        if ((!key.equals(detailKey) || now >= detailExpires) && now >= nextLookup) {
+            nextLookup = now + 200;
+            send.accept(new Action(VIEW_LOOKUP, session, 0, false, key.stack(1)));
+        }
+        if (!key.equals(detailKey) || now >= detailExpires) return;
+        var extractable = BigInteger.ZERO;
+        boolean hasReadOnly = false;
+        for (var entry : detail.entrySet()) {
+            var source = sources.get(entry.getKey());
+            if (source == null) continue;
+            tooltip.add(Component.translatable(source.extract() ? "creative_backpack.view.amount" :
+                "creative_backpack.view.readonly", source.name(), entry.getValue().toString()));
+            if (source.extract()) extractable = extractable.add(entry.getValue());
+            else hasReadOnly = true;
+        }
+        if (hasReadOnly) tooltip.add(Component.translatable("creative_backpack.view.takeable", extractable.toString()));
     }
 
     private void renderFadedCatalogItems(GuiGraphics gui, int left, int top) {
@@ -453,6 +549,15 @@ public final class BackpackScreen extends InventoryScreen {
             return true;
         }
         if (survival()) return super.mouseClicked(mx, my, button);
+        if (multi && button == 0 && in(mx, my, x + 7, y + 3, 54, 13)) {
+            var targets = sources.entrySet().stream().filter(e -> e.getValue().insert()).map(Map.Entry::getKey).toList();
+            if (!targets.isEmpty()) {
+                int index = targets.get((targets.indexOf(destination) + 1) % targets.size());
+                stockReplyDeadline = Util.getMillis() + 3000;
+                send.accept(new Action(VIEW_SELECT, session, index, false, ItemStack.EMPTY));
+            }
+            return true;
+        }
         if ((isSearch() || individual()) && search.mouseClicked(mx, my, button)) return true;
         if (button != 0 && button != 1) return false;
         if (individual() && button == 0 && in(mx, my, x + 132, y + 2, 58, 15)) {

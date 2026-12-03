@@ -142,6 +142,7 @@ public final class BackpackStorageTest {
         BackpackPolicy.load(config);
         check(!BackpackPolicy.allowsRecipeBook(), "pack owner can disable recipe integration");
         verifyTransfers(directory, registries);
+        verifyMultiSource(directory, registries);
         System.out.println("BackpackStorage: legacy isolation, exact counts, dirty writes and restart checks passed");
     }
 
@@ -222,6 +223,56 @@ public final class BackpackStorageTest {
         check(reopened != null && reopened.ledger().snapshot().equals(bag.ledger().snapshot()),
             "committed transfers survive reload using the same save format");
         System.out.println("BackpackTransfer: preview, abort, exact extraction, commit, conflict and persistence checks passed");
+    }
+
+    private static void verifyMultiSource(Path directory, RegistryAccess registries) {
+        var shared = BackpackId.shared(UUID.randomUUID());
+        var personal = BackpackId.personal(UUID.randomUUID());
+        var readOnly = BackpackId.shared(UUID.randomUUID());
+        var world = new BackpackStorage();
+        var owner = new BackpackStorage();
+        var spectator = new BackpackStorage();
+        var stone = new StackKey(new ItemStack(Items.STONE));
+        world.ledger().deposit(stone, BigInteger.valueOf(10));
+        owner.ledger().deposit(stone, BigInteger.valueOf(30));
+        spectator.ledger().deposit(stone, BigInteger.valueOf(90));
+        var rw = io.github.harryhello.creativebackpack.api.BackpackView.Permission.READ_WRITE;
+        var ro = io.github.harryhello.creativebackpack.api.BackpackView.Permission.READ_ONLY;
+        var source = new io.github.harryhello.creativebackpack.api.BackpackView.Source(personal, null, player -> rw);
+        var view = new io.github.harryhello.creativebackpack.api.BackpackView(
+            java.util.List.of(source, new io.github.harryhello.creativebackpack.api.BackpackView.Source(personal, "duplicate", player -> ro),
+                new io.github.harryhello.creativebackpack.api.BackpackView.Source(shared, "Public", player -> rw)), personal);
+        check(view.sources().size() == 2 && view.sources().getFirst() == source && view.defaultDeposit().equals(personal),
+            "deduplicate sources without replacing their permission or insertion order");
+        var visible = java.util.List.of(new MultiBackpackViews.Visible(0, personal, owner, "", rw),
+            new MultiBackpackViews.Visible(1, shared, world, "Public", rw),
+            new MultiBackpackViews.Visible(2, readOnly, spectator, "Archive", ro));
+        check(MultiBackpackViews.aggregate(visible, false).get(stone).intValueExact() == 130,
+            "visible but non-extractable stock contributes to the display");
+        var plan = MultiBackpackViews.planWithdrawal(visible, stone, 64);
+        check(new java.util.ArrayList<>(plan.values()).equals(java.util.List.of(30, 10)),
+            "withdraw live available stock in order, ignoring read-only bags");
+        plan.forEach((slot, n) -> slot.bag().ledger().applyDeltas(java.util.Map.of(stone, BigInteger.valueOf(-n))));
+        check(MultiBackpackViews.planWithdrawal(visible, stone, 64).isEmpty()
+            && spectator.ledger().count(stone).intValueExact() == 90, "last stock is not withdrawable twice");
+        world.displayName("Shared supplies");
+        world.permission(personal.uuid(), ro);
+        world.deleted(true);
+        world.save(directory.resolve("view-admin-test.dat").toFile(), registries);
+        var reopened = new DimensionDataStorage(directory.toFile(), DataFixers.getDataFixer(), registries)
+            .get(FACTORY, "view-admin-test");
+        check(reopened != null && reopened.deleted() && reopened.displayName().equals("Shared supplies")
+            && reopened.permission(personal.uuid()).equals(ro), "archive/name/ACL survive restart");
+        check(io.github.harryhello.creativebackpack.api.BackpackView.normalizeName(" 公会\n库存 ").equals("公会 库存"),
+            "names cannot insert wire delimiters");
+        var dispatcher = new com.mojang.brigadier.CommandDispatcher<net.minecraft.commands.CommandSourceStack>();
+        BackpackCommands.register(dispatcher, net.minecraft.commands.CommandBuildContext.simple(registries,
+            net.minecraft.world.flag.FeatureFlags.DEFAULT_FLAGS));
+        var root = dispatcher.getRoot().getChild("creativebackpack");
+        check(root != null && root.getChildren().size() >= 14
+            && root.getChild("delete").getChild("bag").getChild("confirm").getCommand() != null,
+            "command tree registers, with an explicit archive confirmation");
+        System.out.println("BackpackView: deduplication, read-only stock, live withdrawal plans, ACL and commands passed");
     }
 
     private static void check(boolean condition, String message) {

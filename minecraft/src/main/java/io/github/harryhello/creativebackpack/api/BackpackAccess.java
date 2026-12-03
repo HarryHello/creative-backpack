@@ -33,6 +33,26 @@ public final class BackpackAccess {
         return BackpackServer.open(player, Objects.requireNonNull(id), Objects.requireNonNull(guard), true);
     }
     /**
+     * Open the creative-style multi-source view from the normal inventory menu.
+     * The entry guard is checked at open and on every subsequent interaction.
+     * The visible contents and per-source actions are governed by the view's permissions.
+     */
+    public static boolean openView(ServerPlayer player, BackpackView view, Predicate<ServerPlayer> entryGuard) {
+        return BackpackServer.openView(player, Objects.requireNonNull(view), Objects.requireNonNull(entryGuard));
+    }
+
+    /** Optional operator-managed ACL. Combine with the add-on's own live entry/possession checks. */
+    public static BackpackView.Permission storedPermission(ServerPlayer player, BackpackId id) {
+        return BackpackServer.storedPermission(Objects.requireNonNull(player), Objects.requireNonNull(id));
+    }
+
+    /** Rename existing shared storage. The server-side caller must enforce administrative permissions. */
+    public static boolean renameShared(MinecraftServer server, BackpackId id, String name, BooleanSupplier adminGuard) {
+        return BackpackServer.renameShared(Objects.requireNonNull(server), Objects.requireNonNull(id),
+            BackpackView.normalizeName(name), Objects.requireNonNull(adminGuard));
+    }
+
+    /**
      * Start a transfer with an existing shared bag, from a trusted server-side add-on.
      * Returns empty for personal or missing bags, or when the guard denies access.
      * The guard runs at open and commit; it must be side-effect-free and verify the
