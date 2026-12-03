@@ -110,7 +110,8 @@ public final class BackpackScreen extends Screen {
     @Override public void render(GuiGraphics gui, int mx, int my, float tick) {
         if (minecraft.player == null || search == null) return;
         if (catalogDirty) rebuild(false);
-        gui.fill(0, 0, width, height, 0xA0101010);
+        // The vanilla blur affects everything drawn so far, so render it before the catalog.
+        renderBackground(gui, mx, my, tick);
         gui.fill(left - 1, top - 1, left + WIDTH + 1, top + HEIGHT + 1, 0xff282828);
         gui.fill(left, top, left + WIDTH, top + HEIGHT, 0xffc6c6c6);
         ResourceLocation texture = tab > 0 && tab <= tabs.size()
@@ -168,7 +169,8 @@ public final class BackpackScreen extends Screen {
                 if (in(mx, my, x, y, SLOT, SLOT)) { hovered = stack; hoveredCount = null; }
             }
         }
-        super.render(gui, mx, my, tick);
+        // Screen.render would apply the background a second time before rendering widgets.
+        search.render(gui, mx, my, tick);
         if (!hovered.isEmpty()) {
             if (hoveredCount == null) gui.renderTooltip(font, hovered, mx, my);
             else gui.renderComponentTooltip(font, List.of(hovered.getHoverName(),
