@@ -4,6 +4,7 @@ import com.mojang.blaze3d.platform.InputConstants;
 import java.util.function.Consumer;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
+import net.minecraft.network.chat.Component;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.GameType;
 import static io.github.harryhello.creativebackpack.BackpackPackets.*;
@@ -14,12 +15,23 @@ public final class BackpackKey {
         InputConstants.Type.KEYSYM, org.lwjgl.glfw.GLFW.GLFW_KEY_B, "key.categories.creative_backpack");
     public static final KeyMapping STASH_KEY = new KeyMapping("key.creative_backpack.stash",
         InputConstants.Type.KEYSYM, org.lwjgl.glfw.GLFW.GLFW_KEY_G, "key.categories.creative_backpack");
+    public static final KeyMapping AUTO_KEY = new KeyMapping("key.creative_backpack.autopickup",
+        InputConstants.Type.KEYSYM, org.lwjgl.glfw.GLFW.GLFW_KEY_H, "key.categories.creative_backpack");
     private static Consumer<Action> transport;
+    private static String autoState = "unknown";
+    private static boolean toggling;
 
     static boolean connected() { return transport != null; }
 
     public static void tick(Minecraft game, boolean connected, Consumer<Action> send) {
         transport = connected && game.player != null ? send : null;
+        if (transport == null) {
+            autoState = "unknown";
+            toggling = false;
+        }
+        while (AUTO_KEY.consumeClick()) {
+            if (game.screen == null) toggleAutoPickup();
+        }
         BackpackPanel.tick(game.screen);
         while (STASH_KEY.consumeClick()) {}
         while (OPEN_KEY.consumeClick()) {
@@ -33,9 +45,34 @@ public final class BackpackKey {
         if (transport != null && Minecraft.getInstance().getConnection() != null) transport.accept(action);
     }
 
+    static Component autoPickupLabel() {
+        return Component.translatable("creative_backpack.settings.auto." + autoState);
+    }
+
+    static boolean canToggleAutoPickup() { return connected() && !toggling && (autoState.equals("off") || autoState.equals("on")); }
+
+    static void requestAutoPickup() {
+        if (connected()) send(new Action(GET_AUTO_PICKUP, 0, 0, false, ItemStack.EMPTY));
+    }
+
+    static void toggleAutoPickup() {
+        if (!connected() || toggling) return;
+        toggling = true;
+        send(new Action(SET_AUTO_PICKUP, 0, 0, false, ItemStack.EMPTY));
+    }
+
     public static void stock(Stock stock) {
         var game = Minecraft.getInstance();
         game.execute(() -> {
+            if (stock.kind() == AUTO_PICKUP_STATE) {
+                autoState = switch (stock.count()) {
+                    case "on", "off", "locked" -> stock.count();
+                    default -> "unknown";
+                };
+                if (toggling && game.player != null) game.player.displayClientMessage(autoPickupLabel(), true);
+                toggling = false;
+                return;
+            }
             if (BackpackPanel.accept(stock)) return;
             if (stock.kind() == SHOW) {
                 if (transport == null || game.player == null || game.gameMode == null

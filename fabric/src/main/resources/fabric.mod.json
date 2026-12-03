@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "creative_backpack",
-  "version": "0.1.0-alpha.6",
+  "version": "0.1.0-alpha.7",
   "name": "Creative Backpack",
   "description": "A creative-style catalog backed by your own survival inventory.",
   "license": "MIT",
@@ -11,6 +11,9 @@
     ],
     "client": [
       "io.github.harryhello.creativebackpack.fabric.FabricBackpackClient"
+    ],
+    "modmenu": [
+      "io.github.harryhello.creativebackpack.fabric.FabricBackpackConfig"
     ]
   },
   "depends": {
@@ -19,5 +22,8 @@
     "minecraft": "1.21.1",
     "java": ">=21"
   },
-  "accessWidener": "creative_backpack.accesswidener"
+  "accessWidener": "creative_backpack.accesswidener",
+  "mixins": [
+    "creative_backpack.mixins.json"
+  ]
 }

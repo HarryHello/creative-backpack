@@ -82,6 +82,8 @@ public final class BackpackStorageTest {
         check(migrated.ledger().count(stone).equals(amount), "only the requested owner migrates");
         check(BackpackStorage.fromLegacy(storage, secondOwner, registries).ledger().count(stone).intValueExact() == 11,
             "other players can migrate later");
+        check(!migrated.autoPickup(), "old worlds opt out by default");
+        migrated.autoPickup(true);
         storage.set(personal, migrated);
         var separate = new BackpackStorage();
         separate.ledger().deposit(stone, BigInteger.valueOf(7));
@@ -92,6 +94,7 @@ public final class BackpackStorageTest {
         var restarted = new DimensionDataStorage(directory.toFile(), DataFixers.getDataFixer(), registries);
         var shard = restarted.get(FACTORY, personal);
         check(shard != null && shard.ledger().count(stone).equals(amount), "exact count survives restart");
+        check(shard.autoPickup(), "player auto-pickup preference survives restart");
         check(restarted.get(FACTORY, shared).ledger().count(stone).intValueExact() == 7, "personal and shared IDs are separate");
         check(shard.save(new CompoundTag(), registries).getList("entries", Tag.TAG_COMPOUND).size() == 2,
             "unreadable entry survives");
@@ -106,6 +109,17 @@ public final class BackpackStorageTest {
         var again = new DimensionDataStorage(directory.toFile(), DataFixers.getDataFixer(), registries);
         check(again.get(FACTORY, personal).ledger().count(stone).equals(amount.subtract(BigInteger.ONE)),
             "second restart reads updated shard rather than re-importing legacy");
+        Path config = directory.resolve("config");
+        Files.createDirectory(config);
+        Path rules = config.resolve("creative_backpack-server.properties");
+        Files.writeString(rules, "autoPickup=managed\n");
+        BackpackPolicy.load(config);
+        check(!BackpackPolicy.allowsAutoPickup(null), "managed auto-pickup is denied without a provider");
+        BackpackPolicy.registerAutoProvider(net.minecraft.resources.ResourceLocation.fromNamespaceAndPath("test", "upgrade"), player -> true);
+        check(BackpackPolicy.allowsAutoPickup(null), "managed auto-pickup accepts the registered upgrade");
+        Files.writeString(rules, "autoPickup=off\n");
+        BackpackPolicy.load(config);
+        check(!BackpackPolicy.allowsAutoPickup(null), "pack off overrides an upgrade");
         System.out.println("BackpackStorage: legacy isolation, exact counts, dirty writes and restart checks passed");
     }
 

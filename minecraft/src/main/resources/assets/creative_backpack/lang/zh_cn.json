@@ -8,5 +8,12 @@
   "key.categories.creative_backpack": "创造背包",
   "creative_backpack.unavailable": "背包不存在，或存档无法读取",
   "key.creative_backpack.stash": "将悬停物品存入背包",
-  "creative_backpack.individual": "独立物品"
+  "creative_backpack.individual": "独立物品",
+  "key.creative_backpack.autopickup": "切换自动收纳",
+  "creative_backpack.settings.title": "创造背包设置",
+  "creative_backpack.settings.hint": "只收纳已有库存的普通物品。",
+  "creative_backpack.settings.auto.off": "自动收纳：关",
+  "creative_backpack.settings.auto.on": "自动收纳：开",
+  "creative_backpack.settings.auto.locked": "自动收纳：服务端未授权",
+  "creative_backpack.settings.auto.unknown": "自动收纳：请先进入世界"
 }

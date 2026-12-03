@@ -92,8 +92,43 @@ public final class BackpackServer {
         if (connected.test(player)) transport.accept(player, signal(HIDE, session.token()));
     }
 
+    /** Called inside the real pickup after vanilla/the loader has granted access. */
+    public static boolean tryAutoPickup(ServerPlayer player, ItemStack stack) {
+        if (stack.isEmpty() || player.gameMode.getGameModeForPlayer() != GameType.SURVIVAL
+            || !player.isAlive() || !BackpackPolicy.allowsAutoPickup(player)) return false;
+        var key = new StackKey(stack);
+        if (key.individual()) return false;
+        var id = BackpackId.personal(player.getUUID());
+        var storage = BackpackStorage.existing(player.serverLevel().getServer(), id);
+        if (storage == null || !storage.autoPickup() || storage.ledger().count(key).signum() == 0) return false;
+        storage.ledger().deposit(key, BigInteger.valueOf(stack.getCount()));
+        storage.setDirty();
+        stack.setCount(0);
+        notifyStock(player, id, storage, key, true, false);
+        return true;
+    }
+
+    private static void autoPickupSettings(ServerPlayer player, Action action) {
+        if (!connected.test(player)) return;
+        boolean permitted = BackpackPolicy.allowsAutoPickup(player);
+        var server = player.serverLevel().getServer();
+        var id = BackpackId.personal(player.getUUID());
+        var bag = permitted ? BackpackStorage.existing(server, id) : null;
+        if (permitted && action.kind() == SET_AUTO_PICKUP) {
+            bag = BackpackStorage.get(server, id);
+            if (bag != null) bag.autoPickup(!bag.autoPickup());
+            else permitted = false;
+        }
+        transport.accept(player, new Stock(AUTO_PICKUP_STATE, 0, ItemStack.EMPTY,
+            !permitted ? "locked" : bag != null && bag.autoPickup() ? "on" : "off", true));
+    }
+
     /** All actions use the server-authorized session; packets cannot select a shared bag. */
     public static void handle(ServerPlayer player, Action action) {
+        if (action.kind() == GET_AUTO_PICKUP || action.kind() == SET_AUTO_PICKUP) {
+            autoPickupSettings(player, action);
+            return;
+        }
         if (action.kind() == OPEN || action.kind() == OPEN_PANEL) {
             if (!BackpackPolicy.allowsDirectAccess()) return;
             boolean panel = action.kind() == OPEN_PANEL;
@@ -163,7 +198,7 @@ public final class BackpackServer {
             // Uses vanilla carried-item and slot synchronization, including menu close handling.
             menu.broadcastChanges();
         }
-        notifyStock(player, session.id(), data, key, changed);
+        notifyStock(player, session.id(), data, key, changed, true);
     }
 
     private static void stashSlot(ServerPlayer player, Action action) {
@@ -197,10 +232,10 @@ public final class BackpackServer {
         data.ledger().deposit(key, BigInteger.valueOf(moved.getCount()));
         data.setDirty();
         menu.broadcastChanges();
-        notifyStock(player, id, data, key, true);
+        notifyStock(player, id, data, key, true, false);
     }
 
-    private static void notifyStock(ServerPlayer player, BackpackId id, BackpackStorage data, StackKey key, boolean changed) {
+    private static void notifyStock(ServerPlayer player, BackpackId id, BackpackStorage data, StackKey key, boolean changed, boolean response) {
         String count = data.ledger().count(key).toString();
         for (var viewer : player.serverLevel().getServer().getPlayerList().getPlayers()) {
             var session = SESSIONS.get(viewer);
@@ -210,9 +245,9 @@ public final class BackpackServer {
                 continue;
             }
             if (session.panel() || key.individual()) {
-                transport.accept(viewer, new Stock(PAGE_CHANGED, session.token(), ItemStack.EMPTY, "", viewer == player));
+                transport.accept(viewer, new Stock(PAGE_CHANGED, session.token(), ItemStack.EMPTY, "", viewer == player && response));
             } else {
-                transport.accept(viewer, new Stock(STOCK, session.token(), key.stack(1), count, viewer == player));
+                transport.accept(viewer, new Stock(STOCK, session.token(), key.stack(1), count, viewer == player && response));
             }
         }
     }

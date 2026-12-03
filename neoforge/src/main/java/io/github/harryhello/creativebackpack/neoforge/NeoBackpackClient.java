@@ -23,6 +23,7 @@ public final class NeoBackpackClient {
         @SubscribeEvent public static void keys(RegisterKeyMappingsEvent event) {
             event.register(BackpackKey.OPEN_KEY);
             event.register(BackpackKey.STASH_KEY);
+            event.register(BackpackKey.AUTO_KEY);
         }
     }
 

@@ -27,7 +27,7 @@ public final class ForgeBackpackClient {
 
     @Mod.EventBusSubscriber(modid = "creative_backpack", bus = Mod.EventBusSubscriber.Bus.MOD, value = Dist.CLIENT)
     public static final class ModEvents {
-        @SubscribeEvent public static void keys(RegisterKeyMappingsEvent event) { event.register(BackpackKey.OPEN_KEY); event.register(BackpackKey.STASH_KEY); }
+        @SubscribeEvent public static void keys(RegisterKeyMappingsEvent event) { event.register(BackpackKey.OPEN_KEY); event.register(BackpackKey.STASH_KEY); event.register(BackpackKey.AUTO_KEY); }
     }
 
     @SubscribeEvent public static void render(ScreenEvent.Render.Post event) {

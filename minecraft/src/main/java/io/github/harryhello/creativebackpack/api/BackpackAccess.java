@@ -2,7 +2,9 @@ package io.github.harryhello.creativebackpack.api;
 
 import java.util.Objects;
 import java.util.function.Predicate;
+import io.github.harryhello.creativebackpack.BackpackPolicy;
 import io.github.harryhello.creativebackpack.BackpackServer;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 
@@ -27,5 +29,12 @@ public final class BackpackAccess {
     /** Use the existing supported container screen, including the survival inventory. */
     public static boolean openPanel(ServerPlayer player, BackpackId id, Predicate<ServerPlayer> guard) {
         return BackpackServer.open(player, Objects.requireNonNull(id), Objects.requireNonNull(guard), true);
+    }
+    /**
+     * Add an upgrade/eligibility provider. Its result is consulted on the server thread in
+     * managed mode, and can never override the operator's off policy.
+     */
+    public static void registerAutoPickupProvider(ResourceLocation id, Predicate<ServerPlayer> allowed) {
+        BackpackPolicy.registerAutoProvider(Objects.requireNonNull(id), Objects.requireNonNull(allowed));
     }
 }

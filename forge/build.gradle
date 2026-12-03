@@ -6,3 +6,5 @@ minecraft {
     reobf = false
 }
 dependencies { minecraft 'net.minecraftforge:forge:1.21.1-52.1.0' }
+
+tasks.named('jar') { manifest.attributes('MixinConfigs': 'creative_backpack.mixins.json') }

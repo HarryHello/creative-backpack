@@ -59,6 +59,23 @@ opening the personal bag directly and using G without a permitted panel. It does
 not block authorized add-on entry points. Use `BackpackAccess.openPanel(...)`
 to open a bag attached to an existing supported screen without replacing it.
 
+## Automatic pickup
+
+Press **H** (rebindable) to toggle the personal pickup preference. Fabric
+also exposes this setting through the optional Mod Menu integration while in
+a world. Mod Menu never edits the server's policy. Auto pickup is off for
+each player until enabled and only absorbs ordinary stacks of an item already
+stocked in that player's bag. It uses the real pickup event path, never a scan
+or increased radius; when disabled, disallowed, or unsuitable, the normal
+inventory path is untouched. It never targets whatever shared bag happens
+to be on screen.
+
+In `config/creative_backpack-server.properties` set `autoPickup=off`,
+`autoPickup=player` (default), or `autoPickup=managed`. In managed mode an
+add-on registers a `BackpackAccess.registerAutoPickupProvider(id, guard)`
+predicate. Upgrade ownership/lifecycle is the add-on's responsibility. The
+global off setting cannot be overridden by providers or by client preferences.
+
 ## Storage and add-on entry points
 
 The B key opens a personal bag keyed by the player's UUID. Each bag saves to

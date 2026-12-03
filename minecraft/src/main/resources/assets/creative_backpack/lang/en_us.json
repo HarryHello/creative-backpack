@@ -8,5 +8,12 @@
   "key.categories.creative_backpack": "Creative Backpack",
   "creative_backpack.unavailable": "Backpack not found or its save could not be read",
   "key.creative_backpack.stash": "Store hovered stack",
-  "creative_backpack.individual": "Individual items"
+  "creative_backpack.individual": "Individual items",
+  "key.creative_backpack.autopickup": "Toggle automatic pickup",
+  "creative_backpack.settings.title": "Creative Backpack Settings",
+  "creative_backpack.settings.hint": "Only matching ordinary items are collected.",
+  "creative_backpack.settings.auto.off": "Automatic pickup: OFF",
+  "creative_backpack.settings.auto.on": "Automatic pickup: ON",
+  "creative_backpack.settings.auto.locked": "Automatic pickup: locked by server",
+  "creative_backpack.settings.auto.unknown": "Automatic pickup: join a world"
 }

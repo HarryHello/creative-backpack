@@ -41,6 +41,16 @@ final class BackpackStorage extends SavedData {
     private final BackpackInventory<StackKey> ledger = new BackpackInventory<>();
     private final List<CompoundTag> unresolved = new ArrayList<>();
 
+    private boolean autoPickup;
+
+    boolean autoPickup() { return autoPickup; }
+    void autoPickup(boolean value) {
+        if (autoPickup != value) {
+            autoPickup = value;
+            setDirty();
+        }
+    }
+
     BackpackInventory<StackKey> ledger() { return ledger; }
 
     static BackpackId createShared(MinecraftServer server) {
@@ -52,6 +62,10 @@ final class BackpackStorage extends SavedData {
         bag.setDirty();
         storage.set(fileId(id), bag);
         return id;
+    }
+
+    static BackpackStorage existing(MinecraftServer server, BackpackId id) {
+        return server.overworld().getDataStorage().get(FACTORY, fileId(id));
     }
 
     static BackpackStorage get(MinecraftServer server, BackpackId id) {
@@ -95,6 +109,7 @@ final class BackpackStorage extends SavedData {
     static BackpackStorage load(CompoundTag tag, HolderLookup.Provider registries) {
         if (tag.getInt("schema") != 1) throw new IllegalArgumentException("Unknown Creative Backpack shard schema");
         var bag = new BackpackStorage();
+        bag.autoPickup = tag.getBoolean("autoPickup");
         for (Tag raw : entryList(tag)) {
             if (!(raw instanceof CompoundTag entry)) throw new IllegalArgumentException("Invalid backpack entry");
             bag.readEntry(entry, registries);
@@ -132,6 +147,7 @@ final class BackpackStorage extends SavedData {
             entries.add(entry);
         });
         tag.putInt("schema", 1);
+        tag.putBoolean("autoPickup", autoPickup);
         tag.put("entries", entries);
         return tag;
     }

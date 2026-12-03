@@ -17,6 +17,7 @@ public final class FabricBackpackClient implements ClientModInitializer {
     @Override public void onInitializeClient() {
         KeyBindingHelper.registerKeyBinding(BackpackKey.OPEN_KEY);
         KeyBindingHelper.registerKeyBinding(BackpackKey.STASH_KEY);
+        KeyBindingHelper.registerKeyBinding(BackpackKey.AUTO_KEY);
         ScreenEvents.AFTER_INIT.register((game, screen, width, height) -> {
             if (!(screen instanceof AbstractContainerScreen<?> container)) return;
             ScreenEvents.afterRender(screen).register((s, graphics, x, y, tick) ->

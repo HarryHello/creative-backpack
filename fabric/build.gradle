@@ -20,3 +20,11 @@ def verifyShardStorage = tasks.register('verifyShardStorage', JavaExec) {
 tasks.named('check') { dependsOn verifyShardStorage }
 
 loom { accessWidenerPath = file('src/main/resources/creative_backpack.accesswidener') }
+
+repositories {
+    maven {
+        url 'https://maven.terraformersmc.com/releases/'
+        content { includeGroup 'com.terraformersmc' }
+    }
+}
+dependencies { modCompileOnly 'com.terraformersmc:modmenu:11.0.3' }
