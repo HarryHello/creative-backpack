@@ -166,6 +166,17 @@ public final class BackpackPanel {
         }
     }
 
+    static BackpackRecipeFocus.Hit recipeFocus(Screen screen, double mx, double my) {
+        if (owner != screen || session == 0 || !supports(screen)
+            || !((AbstractContainerScreen<?>) screen).getMenu().getCarried().isEmpty()) return null;
+        int gx = x + 7, gy = y + 17;
+        if (!in(mx, my, gx, gy, COLS * SLOT, 4 * SLOT)) return null;
+        int col = (int) (mx - gx) / SLOT, row = (int) (my - gy) / SLOT;
+        int index = row * COLS + col;
+        return index >= items.size() ? null : new BackpackRecipeFocus.Hit(items.get(index).stack().copyWithCount(1),
+            gx + col * SLOT, gy + row * SLOT, SLOT);
+    }
+
     public static boolean key(Screen screen, Slot hovered, int key, int scan) {
         if (!supports(screen) || (screen.getFocused() != null && !(screen.getFocused() instanceof AbstractButton))) return false;
         if (BackpackKey.OPEN_KEY.matches(key, scan)) {

@@ -52,7 +52,7 @@ public final class BackpackScreen extends InventoryScreen {
     private boolean stashMore, stashQueryDirty;
     private final List<StackKey> stashItems = new ArrayList<>();
     private boolean catalogDirty, scrolling, navigationClick;
-    private long stockReplyDeadline;
+    private long stockReplyDeadline, viewerTransitionUntil;
 
     public BackpackScreen(Player player, long session, Consumer<Action> send, boolean multi) {
         super(player);
@@ -85,8 +85,14 @@ public final class BackpackScreen extends InventoryScreen {
         rebuild(false);
     }
 
-    @Override public void removed() {
+    @Override public void onClose() {
         send.accept(new Action(CLOSE, session, 0, false, ItemStack.EMPTY));
+        super.onClose();
+    }
+
+    @Override public void removed() {
+        if (Util.getMillis() >= viewerTransitionUntil)
+            send.accept(new Action(CLOSE, session, 0, false, ItemStack.EMPTY));
         fadedItems.close();
         super.removed();
     }
@@ -97,7 +103,7 @@ public final class BackpackScreen extends InventoryScreen {
             return;
         }
         super.containerTick();
-        if (multi && ++viewPoll >= 20) {
+        if (++viewPoll >= 20) {
             viewPoll = 0;
             send.accept(new Action(VIEW_POLL, session, 0, false, ItemStack.EMPTY));
         }
@@ -495,6 +501,19 @@ public final class BackpackScreen extends InventoryScreen {
         int cell = tabAt(mx, my);
         if (cell >= 0 && menu.getCarried().isEmpty())
             gui.renderTooltip(font, tabTitle(pages.get(page)[cell]), mx, my);
+    }
+
+    BackpackRecipeFocus.Hit recipeFocus(double mx, double my) {
+        if (search == null || survival() || !menu.getCarried().isEmpty()) return null;
+        if (catalogDirty) rebuild(false);
+        int gx = panelX() + GRID_X - 1, gy = panelY() + GRID_Y - 1;
+        if (!in(mx, my, gx, gy, COLS * SLOT, ROWS * SLOT)) return null;
+        int col = (int) (mx - gx) / SLOT, rowOnScreen = (int) (my - gy) / SLOT;
+        var key = catalogEntry(rowOnScreen * COLS + col);
+        if (key == null) return null;
+        // Viewers may temporarily replace this screen and then restore the same instance.
+        viewerTransitionUntil = Util.getMillis() + 500;
+        return new BackpackRecipeFocus.Hit(key.stack(1), gx + col * SLOT, gy + rowOnScreen * SLOT, SLOT);
     }
 
     private StackKey catalogEntry(int cell) {

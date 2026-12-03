@@ -1,7 +1,24 @@
 group = 'io.github.harryhello'
-version = '0.1.0-alpha.10'
+version = '0.1.0-alpha.11'
 java.toolchain.languageVersion = JavaLanguageVersion.of(21)
 repositories { mavenCentral() }
 sourceSets.main.java.srcDirs '../common/src/main/java', '../minecraft/src/main/java'
 sourceSets.main.resources.srcDir '../minecraft/src/main/resources'
 tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8' }
+
+// Client-only adapters are discovered by the viewers. No viewer is a runtime dependency.
+repositories {
+    maven { url 'https://maven.blamejared.com'; content { includeGroup 'mezz.jei' } }
+    maven { url 'https://repo.sleeping.town'; content { includeGroup 'dev.emi' } }
+    maven { url 'https://maven.shedaniel.me'; content { includeGroup 'me.shedaniel'; includeGroup 'me.shedaniel.cloth' } }
+    maven { url 'https://maven.architectury.dev'; content { includeGroup 'dev.architectury' } }
+}
+dependencies {
+    compileOnly('mezz.jei:jei-1.21.1-common-api:19.64.0.454') { transitive = false }
+    compileOnly('dev.emi:emi-xplat-mojmap:1.1.22+1.21.1:api') { transitive = false }
+    // The 16.x NeoForge API jar has Mojang names. Using it only for compilation
+    // also keeps the optional annotations available for the Forge loader adapter.
+    compileOnly('me.shedaniel:RoughlyEnoughItems-api-neoforge:16.0.799') { transitive = false }
+    compileOnly('dev.architectury:architectury-neoforge:13.0.6') { transitive = false }
+    compileOnly('me.shedaniel.cloth:basic-math:0.6.1') { transitive = false }
+}

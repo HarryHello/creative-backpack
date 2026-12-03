@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "creative_backpack",
-  "version": "0.1.0-alpha.10",
+  "version": "0.1.0-alpha.11",
   "name": "Creative Backpack",
   "description": "A creative-style catalog backed by your own survival inventory.",
   "license": "MIT",
@@ -14,6 +14,15 @@
     ],
     "modmenu": [
       "io.github.harryhello.creativebackpack.fabric.FabricBackpackConfig"
+    ],
+    "jei_mod_plugin": [
+      "io.github.harryhello.creativebackpack.client.compat.BackpackJeiPlugin"
+    ],
+    "rei_client": [
+      "io.github.harryhello.creativebackpack.client.compat.BackpackReiPlugin"
+    ],
+    "emi": [
+      "io.github.harryhello.creativebackpack.client.compat.BackpackEmiPlugin"
     ]
   },
   "depends": {

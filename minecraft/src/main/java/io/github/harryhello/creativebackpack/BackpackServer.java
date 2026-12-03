@@ -340,7 +340,11 @@ public final class BackpackServer {
             return;
         }
         var session = SESSIONS.get(player);
-        if (session == null || session.token() != action.session()) return;
+        if (session == null || session.token() != action.session()) {
+            if (action.kind() == VIEW_POLL && connected.test(player))
+                transport.accept(player, signal(HIDE, action.session()));
+            return;
+        }
         if (action.kind() == CLOSE) {
             SESSIONS.remove(player);
             return;
@@ -349,6 +353,7 @@ public final class BackpackServer {
             revoke(player, session);
             return;
         }
+        if (action.kind() == VIEW_POLL) return;
         if (action.kind() == PANEL_PAGE || action.kind() == INDIVIDUAL_PAGE) {
             if ((action.kind() == PANEL_PAGE) == session.panel()) sendPage(player, session, action.slot(), action.query());
             return;

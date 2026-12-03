@@ -209,6 +209,20 @@ still abort. Do not use a late fallible commit after another inventory has
 committed irreversibly. Loader-specific endpoints and their transaction
 bridges are not included in the base mod. The stock file format is unchanged.
 
+### Optional recipe viewers
+
+On Minecraft 1.21.1, hover a backpack catalog item, an independent item, or a
+stack in the container side panel, then use your installed viewer's **Show
+Recipes** or **Show Uses** key. Zero-stock catalog entries can still be looked
+up. The vanilla hotbar and inventory already use the viewer's normal slot
+handling. These integrations only supply a copy of the displayed item for
+lookup; they do not allow recipe transfer from the backpack or change its stock.
+
+JEI 19.23.0 or newer in the 1.21.1 series, REI 16.x and EMI 1.1.x use their
+native plug-in discovery. Install the relevant viewer build for your loader;
+no viewer is required to run Creative Backpack. Test one viewer at a time.
+The compatibility paths do not add their own hotkeys.
+
 ## Build / verify
 
 Install JDK 21 and Gradle 8.10.2. Run from the root:
