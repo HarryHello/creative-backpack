@@ -16,7 +16,7 @@ public final class BackpackKey {
         while (OPEN_KEY.consumeClick()) {
             if (!connected || game.player == null || game.gameMode == null || game.screen != null
                 || game.gameMode.getPlayerMode() != net.minecraft.world.level.GameType.SURVIVAL) continue;
-            game.setScreen(new BackpackScreen(send));
+            game.setScreen(new BackpackScreen(game.player, send));
             send.accept(new Action(OPEN, 0, false, ItemStack.EMPTY));
         }
     }

@@ -13,7 +13,7 @@ public final class NeoBackpack {
     public NeoBackpack(IEventBus events) { events.addListener(NeoBackpack::payloads); }
 
     private static void payloads(RegisterPayloadHandlersEvent event) {
-        var registrar = event.registrar("1");
+        var registrar = event.registrar("2");
         registrar.playToServer(Action.TYPE, Action.CODEC, (action, context) -> {
             if (context.player() instanceof ServerPlayer player)
                 BackpackServer.handle(player, action, context::reply);

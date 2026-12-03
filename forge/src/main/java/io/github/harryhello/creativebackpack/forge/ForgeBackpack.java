@@ -12,7 +12,7 @@ import net.minecraftforge.network.SimpleChannel;
 @Mod("creative_backpack")
 public final class ForgeBackpack {
     static final SimpleChannel CHANNEL = ChannelBuilder.named("creative_backpack:network")
-        .networkProtocolVersion(1).simpleChannel();
+        .networkProtocolVersion(2).simpleChannel();
 
     public ForgeBackpack() {
         CHANNEL.messageBuilder(Action.class, NetworkDirection.PLAY_TO_SERVER).codec(Action.CODEC)

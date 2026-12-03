@@ -7,56 +7,144 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.function.Consumer;
+import net.minecraft.Util;
+import org.lwjgl.glfw.GLFW;
+import io.github.harryhello.creativebackpack.StackKey;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.EditBox;
-import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.gui.screens.inventory.InventoryScreen;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.inventory.ClickType;
+import net.minecraft.world.inventory.InventoryMenu;
 import net.minecraft.world.item.CreativeModeTab;
+import net.minecraft.world.item.CreativeModeTab.Type;
 import net.minecraft.world.item.CreativeModeTabs;
 import net.minecraft.world.item.ItemStack;
-import io.github.harryhello.creativebackpack.StackKey;
+import net.minecraft.world.level.GameType;
 import static io.github.harryhello.creativebackpack.BackpackPackets.*;
 
-public final class BackpackScreen extends Screen {
-    private static final int COLS = 9, ROWS = 5, SLOT = 18, PAGESIZE = 6, WIDTH = 195, HEIGHT = 229;
+public final class BackpackScreen extends InventoryScreen {
+    private static final int COLS = 9, ROWS = 5, SLOT = 18, WIDTH = 195, HEIGHT = 136;
+    private static final int GRID_X = 9, GRID_Y = 18, HOTBAR_Y = 112, TRACK_X = 175, SCROLL_TRAVEL = 95;
+    private static final int SEARCH_CELL = 6, INVENTORY_CELL = 13;
+    private static final String SPRITES = "container/creative_inventory/";
     private final Consumer<Action> send;
     private final Map<StackKey, BigInteger> counts = new LinkedHashMap<>();
-    private List<CreativeModeTab> tabs = List.of();
+    private final List<CreativeModeTab[]> pages = new ArrayList<>();
+    private List<CreativeModeTab> groups = List.of();
     private List<StackKey> items = List.of();
+    private CreativeModeTab current;
     private EditBox search;
-    private int tab, tabPage, row;
-    private int left, top;
-    private boolean catalogDirty;
-    private static final String VANILLA_SPRITES = "container/creative_inventory/";
-    private static final ResourceLocation VANILLA_BACKGROUND =
-        ResourceLocation.withDefaultNamespace("textures/gui/container/creative_inventory/tab_items.png");
+    private int page, row;
+    private boolean catalogDirty, scrolling, navigationClick;
+    private long stockReplyDeadline;
 
-    public BackpackScreen(Consumer<Action> send) {
-        super(Component.translatable("creative_backpack.title"));
+    public BackpackScreen(Player player, Consumer<Action> send) {
+        super(player);
         this.send = send;
     }
 
     @Override protected void init() {
-        if (minecraft.player == null || minecraft.level == null) return;
-        left = (width - WIDTH) / 2;
-        top = (height - HEIGHT) / 2;
+        super.init();
+        if (minecraft.player == null || minecraft.level == null || minecraft.screen != this) return;
         CreativeModeTabs.tryRebuildTabContents(minecraft.level.enabledFeatures(), false, minecraft.level.registryAccess());
-        tabs = CreativeModeTabs.tabs().stream()
-            .filter(group -> group.getType() == CreativeModeTab.Type.CATEGORY).toList();
+        groups = CreativeModeTabs.tabs();
+        arrangeTabs();
+        if (current == null || !groups.contains(current)) current = CreativeModeTabs.getDefaultTab();
+        page = pageOf(current);
         String previous = search == null ? "" : search.getValue();
-        search = addRenderableWidget(new EditBox(font, left + 10, top + 12, 175, 16, Component.translatable("creative_backpack.search")));
-        search.setMaxLength(80);
-        search.setHint(Component.translatable("creative_backpack.search"));
-        search.setResponder(ignored -> rebuild(true));
+        search = new EditBox(font, panelX() + 82, panelY() + 6, 80, 9, Component.translatable("itemGroup.search"));
+        search.setMaxLength(50);
+        search.setBordered(false);
+        search.setTextColor(0xffffff);
+        search.setFocused(isSearch());
         search.setValue(previous);
+        search.setResponder(ignored -> rebuild(true));
         rebuild(false);
     }
 
-    @Override public boolean isPauseScreen() { return false; }
+    @Override public void containerTick() {
+        if (minecraft.gameMode.getPlayerMode() != GameType.SURVIVAL) {
+            onClose();
+            return;
+        }
+        super.containerTick();
+    }
+
+    private void arrangeTabs() {
+        pages.clear();
+        var base = new CreativeModeTab[14];
+        var extra = new ArrayList<CreativeModeTab>();
+        for (var group : groups) {
+            switch (group.getType()) {
+                case INVENTORY -> base[INVENTORY_CELL] = group;
+                case SEARCH -> base[SEARCH_CELL] = group;
+                default -> {
+                    ResourceLocation id = BuiltInRegistries.CREATIVE_MODE_TAB.getKey(group);
+                    int col = group.column();
+                    if (id != null && id.getNamespace().equals("minecraft") && col >= 0 && col < 7) {
+                        int cell = (group.row() == CreativeModeTab.Row.TOP ? 0 : 7) + col;
+                        if (cell != SEARCH_CELL && cell != INVENTORY_CELL && base[cell] == null) {
+                            base[cell] = group;
+                            continue;
+                        }
+                    }
+                    extra.add(group);
+                }
+            }
+        }
+        pages.add(base);
+        var available = base;
+        for (var group : extra) {
+            int cell = nextFreeCell(available);
+            if (cell == -1) {
+                available = new CreativeModeTab[14];
+                available[SEARCH_CELL] = base[SEARCH_CELL];
+                available[INVENTORY_CELL] = base[INVENTORY_CELL];
+                pages.add(available);
+                cell = nextFreeCell(available);
+            }
+            available[cell] = group;
+        }
+    }
+
+    private static int nextFreeCell(CreativeModeTab[] tabs) {
+        for (int i = 0; i < tabs.length; i++)
+            if (i != SEARCH_CELL && i != INVENTORY_CELL && tabs[i] == null) return i;
+        return -1;
+    }
+
+    private int pageOf(CreativeModeTab group) {
+        for (int p = 0; p < pages.size(); p++)
+            for (var tab : pages.get(p)) if (tab == group) return p;
+        return 0;
+    }
+
+    private boolean survival() { return current != null && current.getType() == Type.INVENTORY; }
+    private boolean isSearch() { return current != null && current.getType() == Type.SEARCH; }
+    private int panelX() { return survival() ? leftPos : (width - WIDTH) / 2; }
+    private int panelY() { return survival() ? topPos : (height - HEIGHT) / 2; }
+    private int panelWidth() { return survival() ? imageWidth : WIDTH; }
+    private int panelHeight() { return survival() ? imageHeight : HEIGHT; }
+
+    private void select(CreativeModeTab group) {
+        if (group == null || current == group) return;
+        clearDraggingState();
+        setDragging(false);
+        setFocused(null);
+        hoveredSlot = null;
+        current = group;
+        scrolling = false;
+        search.setFocused(isSearch());
+        search.setValue("");
+        rebuild(true);
+    }
 
     public void accept(Stock message) {
+        if (message.response()) stockReplyDeadline = 0;
         if (message.stack().isEmpty()) {
             catalogDirty |= !counts.isEmpty();
             counts.clear();
@@ -70,122 +158,169 @@ public final class BackpackScreen extends Screen {
 
     private void rebuild(boolean resetScroll) {
         catalogDirty = false;
-        var query = search.getValue().strip().toLowerCase(Locale.ROOT);
-        var index = new LinkedHashMap<StackKey, Boolean>();
-        if (!query.isEmpty() || tab == 0 || tabs.isEmpty()) {
-            // Include stacks from actual creative tabs (e.g. potion variants) and items that
-            // aren't visible in any tab. Preserve catalog order and filter unavailable items.
-            for (var group : tabs) for (var stack : group.getDisplayItems()) add(index, stack, query);
-            for (var item : BuiltInRegistries.ITEM) {
-                if (item.isEnabled(minecraft.level.enabledFeatures())) add(index, item.getDefaultInstance(), query);
-            }
-            counts.keySet().forEach(key -> add(index, key.stack(1), query));
+        if (survival()) {
+            items = List.of();
+        } else if (current.getType() == Type.HOTBAR) {
+            var presets = new ArrayList<StackKey>();
+            for (int i = 0; i < 9; i++)
+                for (var stack : minecraft.getHotbarManager().get(i).load(minecraft.level.registryAccess()))
+                    presets.add(stack.isEmpty() ? null : new StackKey(stack));
+            items = presets;
         } else {
-            var tabStacks = tabs.get(Math.min(tab - 1, tabs.size() - 1)).getDisplayItems();
-            var ids = new java.util.HashSet<net.minecraft.world.item.Item>();
-            for (var stack : tabStacks) {
-                ids.add(stack.getItem());
-                add(index, stack, "");
+            var index = new LinkedHashMap<StackKey, Boolean>();
+            if (isSearch()) {
+                String query = search.getValue().strip().toLowerCase(Locale.ROOT);
+                for (var stack : current.getDisplayItems()) add(index, stack, query);
+                for (var item : BuiltInRegistries.ITEM)
+                    if (item.isEnabled(minecraft.level.enabledFeatures())) add(index, item.getDefaultInstance(), query);
+                counts.keySet().forEach(key -> add(index, key.stack(1), query));
+            } else {
+                var ids = new java.util.HashSet<net.minecraft.world.item.Item>();
+                for (var stack : current.getDisplayItems()) {
+                    ids.add(stack.getItem());
+                    add(index, stack, "");
+                }
+                counts.keySet().stream().filter(key -> ids.contains(key.stack(1).getItem()))
+                    .forEach(key -> index.putIfAbsent(key, true));
             }
-            counts.keySet().stream().filter(key -> ids.contains(key.stack(1).getItem()))
-                .forEach(key -> index.putIfAbsent(key, true));
+            items = new ArrayList<>(index.keySet());
         }
-        items = new ArrayList<>(index.keySet());
         row = resetScroll ? 0 : Math.min(row, maxRow());
     }
 
     private static void add(Map<StackKey, Boolean> index, ItemStack stack, String query) {
         if (stack.isEmpty()) return;
         String id = BuiltInRegistries.ITEM.getKey(stack.getItem()).toString();
-        if (query.isEmpty() || id.contains(query) || stack.getHoverName().getString().toLowerCase(Locale.ROOT).contains(query))
-            index.putIfAbsent(new StackKey(stack), true);
+        boolean matches = query.startsWith("#")
+            ? stack.getTags().anyMatch(tag -> tag.location().toString().contains(query.substring(1).trim()))
+            : query.isEmpty() || id.contains(query) || stack.getHoverName().getString().toLowerCase(Locale.ROOT).contains(query);
+        if (matches) index.putIfAbsent(new StackKey(stack), true);
     }
 
     private int maxRow() { return Math.max(0, (items.size() + COLS - 1) / COLS - ROWS); }
-    private int maxTabPage() { return tabs.size() / PAGESIZE; }
-    private boolean in(double mx, double my, int x, int y, int w, int h) {
+
+    private static boolean in(double mx, double my, int x, int y, int w, int h) {
         return mx >= x && mx < x + w && my >= y && my < y + h;
+    }
+
+    private int tabX(int cell) {
+        return panelX() + (survival() ? Math.round((panelWidth() - 26) * (cell % 7) / 6f)
+            : cell == SEARCH_CELL || cell == INVENTORY_CELL || cell == 5 ? panelWidth() - 27 * (7 - cell % 7) + 1 : 27 * (cell % 7));
+    }
+
+    private int tabY(int cell) { return panelY() + (cell < 7 ? -28 : panelHeight() - 4); }
+
+    private int tabAt(double mx, double my) {
+        for (int i = 0; i < 14; i++) {
+            if (pages.get(page)[i] != null && in(mx, my, tabX(i), tabY(i) + (i < 7 ? 0 : 4), 26, 28))
+                return i;
+        }
+        return -1;
+    }
+
+    private static ResourceLocation sprite(String path) { return ResourceLocation.withDefaultNamespace(SPRITES + path); }
+
+    private void drawTab(GuiGraphics gui, int cell, CreativeModeTab group, boolean selected) {
+        int x = tabX(cell), y = tabY(cell);
+        gui.blitSprite(sprite("tab_" + (cell < 7 ? "top_" : "bottom_")
+            + (selected ? "selected_" : "unselected_") + (cell % 7 + 1)), x, y, 26, 32);
+        gui.renderItem(group.getIconItem(), x + 5, y + (cell < 7 ? 9 : 7));
+    }
+
+    @Override protected void renderBg(GuiGraphics gui, float tick, int mx, int my) {
+        if (search == null) return;
+        var tabs = pages.get(page);
+        for (int i = 0; i < tabs.length; i++)
+            if (tabs[i] != null && tabs[i] != current) drawTab(gui, i, tabs[i], false);
+        if (survival()) super.renderBg(gui, tick, mx, my);
+        else {
+            gui.blit(current.getBackgroundTexture(), panelX(), panelY(), 0, 0, WIDTH, HEIGHT);
+            if (current.showTitle())
+                gui.drawString(font, current.getDisplayName(), panelX() + 8, panelY() + 6, 0x404040, false);
+            if (current.canScroll())
+                gui.blitSprite(sprite(maxRow() == 0 ? "scroller_disabled" : "scroller"),
+                    panelX() + TRACK_X, panelY() + GRID_Y + (maxRow() == 0 ? 0 : Math.round(SCROLL_TRAVEL * row / (float) maxRow())), 12, 15);
+        }
+        for (int i = 0; i < tabs.length; i++) if (tabs[i] == current) drawTab(gui, i, current, true);
     }
 
     @Override public void render(GuiGraphics gui, int mx, int my, float tick) {
         if (minecraft.player == null || search == null) return;
+        if (survival()) {
+            super.render(gui, mx, my, tick);
+            drawNavigation(gui, mx, my);
+            return;
+        }
         if (catalogDirty) rebuild(false);
-        // The vanilla blur affects everything drawn so far, so render it before the catalog.
         renderBackground(gui, mx, my, tick);
-        gui.fill(left - 1, top - 1, left + WIDTH + 1, top + HEIGHT + 1, 0xff282828);
-        gui.fill(left, top, left + WIDTH, top + HEIGHT, 0xffc6c6c6);
-        ResourceLocation texture = tab > 0 && tab <= tabs.size()
-            ? tabs.get(tab - 1).getBackgroundTexture() : VANILLA_BACKGROUND;
-        gui.blit(texture, left, top + 17, 0, 0, WIDTH, 111);
+        if (isSearch()) search.render(gui, mx, my, tick);
+        int left = panelX(), top = panelY();
         ItemStack hovered = ItemStack.EMPTY;
         BigInteger hoveredCount = null;
-        for (int p = 0; p < PAGESIZE; p++) {
-            int i = tabPage * PAGESIZE + p;
-            if (i > tabs.size()) break;
-            int x = left + 10 + 24 * p, y = top - 22;
-            gui.blitSprite(ResourceLocation.withDefaultNamespace(VANILLA_SPRITES + "tab_top_"
-                + (i == tab ? "selected_" : "unselected_") + (p + 1)), x, y, 24, 22);
-            if (i == 0) gui.drawString(font, "*", x + 9, y + 6, 0xffffffff);
-            else gui.renderItem(tabs.get(i - 1).getIconItem(), x + 4, y + 4);
-        }
-        gui.drawString(font, "<", left + 172, top - 14, 0xffffffff);
-        gui.drawString(font, ">", left + 184, top - 14, 0xffffffff);
         for (int i = 0; i < COLS * ROWS; i++) {
-            int x = left + 10 + (i % COLS) * SLOT, y = top + 35 + (i / COLS) * SLOT;
-            slot(gui, x, y, 0xff969696);
-            int index = row * COLS + i;
-            if (index >= items.size()) continue;
-            var key = items.get(index);
-            var stack = key.stack(1);
-            BigInteger n = counts.getOrDefault(key, BigInteger.ZERO);
-            gui.renderItem(stack, x + 1, y + 1);
-            if (n.signum() == 0) {
-                // Blend the icon with the slot color without changing item model render types.
-                gui.flush();
+            int x = left + GRID_X + i % COLS * SLOT, y = top + GRID_Y + i / COLS * SLOT;
+            var key = catalogEntry(i);
+            boolean hit = in(mx, my, x - 1, y - 1, SLOT, SLOT);
+            if (key != null) {
+                var stack = key.stack(1);
+                BigInteger count = counts.getOrDefault(key, BigInteger.ZERO);
+                gui.renderItem(stack, x, y);
                 gui.pose().pushPose();
                 gui.pose().translate(0f, 0f, 220f);
-                gui.fill(x + 1, y + 1, x + 17, y + 17, 0x88969696);
+                if (count.signum() == 0) gui.fill(x, y, x + 16, y + 16, 0x88969696);
+                else {
+                    String number = compact(count);
+                    gui.drawString(font, number, x + 17 - font.width(number), y + 9, 0xffffffff);
+                }
                 gui.pose().popPose();
-            } else {
-                String number = compact(n);
-                gui.pose().pushPose();
-                gui.pose().translate(0f, 0f, 220f);
-                gui.drawString(font, number, x + 17 - font.width(number), y + 10, 0xffffffff);
-                gui.pose().popPose();
+                if (hit) { hovered = stack; hoveredCount = count; }
             }
-            if (in(mx, my, x, y, SLOT, SLOT)) { hovered = stack; hoveredCount = n; }
+            if (hit) renderSlotHighlight(gui, x, y, 0);
         }
-        int handle = top + 35 + (maxRow() == 0 ? 0 : Math.round(75f * row / maxRow()));
-        gui.blitSprite(ResourceLocation.withDefaultNamespace(VANILLA_SPRITES
-            + (maxRow() == 0 ? "scroller_disabled" : "scroller")), left + 176, handle, 12, 15);
-        gui.drawString(font, Component.translatable("creative_backpack.inventory"), left + 10, top + 136, 0xff404040, false);
-        for (int i = 0; i < 36; i++) {
-            int x = left + 10 + (i % COLS) * SLOT, y = top + 149 + (i / COLS) * SLOT + (i >= 27 ? 4 : 0);
-            slot(gui, x, y, 0xff939393);
-            var stack = minecraft.player.getInventory().getItem(inventorySlot(i));
+        for (int i = 0; i < COLS; i++) {
+            int x = left + GRID_X + i * SLOT, y = top + HOTBAR_Y;
+            var stack = menu.getSlot(InventoryMenu.USE_ROW_SLOT_START + i).getItem();
             if (!stack.isEmpty()) {
-                gui.renderItem(stack, x + 1, y + 1);
-                gui.renderItemDecorations(font, stack, x + 1, y + 1);
-                if (in(mx, my, x, y, SLOT, SLOT)) { hovered = stack; hoveredCount = null; }
+                gui.renderItem(stack, x, y);
+                gui.renderItemDecorations(font, stack, x, y);
+            }
+            if (in(mx, my, x - 1, y - 1, SLOT, SLOT)) {
+                hovered = stack;
+                renderSlotHighlight(gui, x, y, 0);
             }
         }
-        // Screen.render would apply the background a second time before rendering widgets.
-        search.render(gui, mx, my, tick);
-        if (!hovered.isEmpty()) {
+        drawNavigation(gui, mx, my);
+        var cursor = menu.getCarried();
+        if (!cursor.isEmpty()) {
+            gui.pose().pushPose();
+            gui.pose().translate(0f, 0f, 232f);
+            gui.renderItem(cursor, mx - 8, my - 8);
+            gui.renderItemDecorations(font, cursor, mx - 8, my - 8);
+            gui.pose().popPose();
+        } else if (!hovered.isEmpty()) {
             if (hoveredCount == null) gui.renderTooltip(font, hovered, mx, my);
-            else gui.renderComponentTooltip(font, List.of(hovered.getHoverName(),
-                Component.translatable("creative_backpack.stored", hoveredCount.toString())), mx, my);
-        } else if (in(mx, my, left + 10, top - 22, PAGESIZE * 24, 22)) {
-            int i = tabPage * PAGESIZE + (mx - left - 10) / 24;
-            if (i == 0) gui.renderTooltip(font, Component.translatable("creative_backpack.all"), mx, my);
-            else if (i <= tabs.size()) gui.renderTooltip(font, tabs.get(i - 1).getDisplayName(), mx, my);
+            else {
+                var info = new ArrayList<>(getTooltipFromContainerItem(hovered));
+                info.add(Component.translatable("creative_backpack.stored", hoveredCount.toString()));
+                gui.renderTooltip(font, info, hovered.getTooltipImage(), mx, my);
+            }
         }
     }
 
-    private static void slot(GuiGraphics gui, int x, int y, int fill) {
-        gui.fill(x, y, x + 18, y + 18, 0xff5b5b5b);
-        gui.fill(x + 1, y + 1, x + 18, y + 18, 0xffffffff);
-        gui.fill(x + 1, y + 1, x + 17, y + 17, fill);
+    private void drawNavigation(GuiGraphics gui, int mx, int my) {
+        if (pages.size() > 1) {
+            int x = panelX() + panelWidth() + 4, y = panelY() - 17;
+            gui.drawString(font, "<", x, y, page > 0 ? 0xffffff : 0x808080);
+            gui.drawString(font, ">", x + 12, y, page + 1 < pages.size() ? 0xffffff : 0x808080);
+        }
+        int cell = tabAt(mx, my);
+        if (cell >= 0 && menu.getCarried().isEmpty())
+            gui.renderTooltip(font, pages.get(page)[cell].getDisplayName(), mx, my);
+    }
+
+    private StackKey catalogEntry(int cell) {
+        int index = row * COLS + cell;
+        return index >= items.size() ? null : items.get(index);
     }
 
     private static String compact(BigInteger number) {
@@ -196,47 +331,112 @@ public final class BackpackScreen extends Screen {
         return suffix != null ? digits.substring(0, digits.length() - 3 * tier) + suffix : "1e" + (digits.length() - 1);
     }
 
-    private static int inventorySlot(int cell) { return cell >= 27 ? cell - 27 : cell + 9; }
+    private boolean waitingForStock() { return Util.getMillis() < stockReplyDeadline; }
+
+    private void sendStockAction(int kind, int slot, boolean right, ItemStack stack) {
+        if (waitingForStock()) return;
+        stockReplyDeadline = Util.getMillis() + 3000;
+        send.accept(new Action(kind, slot, right, stack.copyWithCount(1)));
+    }
 
     @Override public boolean mouseScrolled(double mx, double my, double horizontal, double vertical) {
-        if (in(mx, my, left + 10, top + 35, 178, 90) && vertical != 0) {
+        if (survival()) return super.mouseScrolled(mx, my, horizontal, vertical);
+        if (in(mx, my, panelX(), panelY(), WIDTH, HEIGHT) && vertical != 0) {
             row = Math.clamp(row + (vertical > 0 ? -1 : 1), 0, maxRow());
             return true;
         }
-        return super.mouseScrolled(mx, my, horizontal, vertical);
+        return false;
     }
 
     @Override public boolean mouseClicked(double mx, double my, int button) {
         if (minecraft.player == null || search == null) return false;
-        if (in(mx, my, left + 171, top - 19, 24, 19)) {
-            tabPage = Math.clamp(tabPage + (mx < left + 182 ? -1 : 1), 0, maxTabPage());
+        if (waitingForStock()) return true;
+        int cell = tabAt(mx, my);
+        if (cell >= 0 && button == 0) {
+            navigationClick = true;
+            select(pages.get(page)[cell]);
             return true;
         }
-        if (in(mx, my, left + 10, top - 22, PAGESIZE * 24, 22)) {
-            int i = tabPage * PAGESIZE + (int) (mx - left - 10) / 24;
-            if (i <= tabs.size()) { tab = i; search.setValue(""); rebuild(true); }
+        int x = panelX(), y = panelY();
+        if (button == 0 && pages.size() > 1 && in(mx, my, x + panelWidth() + 2, y - 21, 25, 17)) {
+            navigationClick = true;
+            page = Math.clamp(page + (mx < x + panelWidth() + 14 ? -1 : 1), 0, pages.size() - 1);
+            if (!isSearch() && !survival() && pageOf(current) != page) {
+                for (int i = 0; i < 14; i++) {
+                    if (i == SEARCH_CELL || i == INVENTORY_CELL || pages.get(page)[i] == null) continue;
+                    select(pages.get(page)[i]);
+                    break;
+                }
+            }
             return true;
         }
-        if (button == 0 || button == 1) {
-            if (in(mx, my, left + 177, top + 35, 11, 90)) {
-                row = Math.clamp((int) ((my - top - 35) * (maxRow() + 1) / 90), 0, maxRow());
-                return true;
+        if (survival()) return super.mouseClicked(mx, my, button);
+        if (isSearch() && search.mouseClicked(mx, my, button)) return true;
+        if (button != 0 && button != 1) return false;
+        if (current.canScroll() && in(mx, my, x + TRACK_X, y + GRID_Y, 14, 112)) {
+            if (button == 0 && maxRow() > 0) {
+                scrolling = true;
+                scrollTo(my);
             }
-            if (in(mx, my, left + 10, top + 35, COLS * SLOT, ROWS * SLOT)) {
-                int i = row * COLS + ((int) (my - top - 35) / SLOT) * COLS + (int) (mx - left - 10) / SLOT;
-                if (i < items.size() && counts.containsKey(items.get(i)))
-                    send.accept(new Action(WITHDRAW, 0, button == 1, items.get(i).stack(1)));
-                return true;
-            }
-            for (int i = 0; i < 36; i++) {
-                int x = left + 10 + (i % COLS) * SLOT, y = top + 149 + (i / COLS) * SLOT + (i >= 27 ? 4 : 0);
-                if (!in(mx, my, x, y, SLOT, SLOT)) continue;
-                int slot = inventorySlot(i);
+            return true;
+        }
+        int gx = x + GRID_X - 1, gy = y + GRID_Y - 1;
+        if (in(mx, my, gx, gy, COLS * SLOT, ROWS * SLOT)) {
+            if (catalogDirty) rebuild(false);
+            var cursor = menu.getCarried();
+            int i = ((int) (my - gy) / SLOT) * COLS + (int) (mx - gx) / SLOT;
+            var key = catalogEntry(i);
+            if (!cursor.isEmpty()) sendStockAction(DEPOSIT_CURSOR, 0, button == 1, cursor);
+            else if (key != null && counts.containsKey(key)) sendStockAction(PICK_UP, 0, button == 1, key.stack(1));
+            return true;
+        }
+        if (in(mx, my, gx, y + HOTBAR_Y - 1, COLS * SLOT, SLOT)) {
+            int slot = (int) (mx - gx) / SLOT;
+            if (hasShiftDown() && menu.getCarried().isEmpty()) {
                 var stack = minecraft.player.getInventory().getItem(slot);
-                if (!stack.isEmpty()) send.accept(new Action(DEPOSIT, slot, button == 1, stack.copyWithCount(1)));
+                if (!stack.isEmpty()) sendStockAction(DEPOSIT_HOTBAR, slot, button == 1, stack);
+            } else minecraft.gameMode.handleInventoryMouseClick(menu.containerId, InventoryMenu.USE_ROW_SLOT_START + slot,
+                button, ClickType.PICKUP, minecraft.player);
+            return true;
+        }
+        return false;
+    }
+
+    private void scrollTo(double my) {
+        float progress = (float) (my - panelY() - GRID_Y - 7.5) / SCROLL_TRAVEL;
+        row = Math.round(Math.clamp(progress, 0f, 1f) * maxRow());
+    }
+
+    @Override public boolean mouseDragged(double mx, double my, int button, double dx, double dy) {
+        if (navigationClick && button == 0) return true;
+        if (!survival() && scrolling && button == 0) { scrollTo(my); return true; }
+        return survival() && !waitingForStock() && super.mouseDragged(mx, my, button, dx, dy);
+    }
+
+    @Override public boolean mouseReleased(double mx, double my, int button) {
+        if (navigationClick && button == 0) { navigationClick = false; return true; }
+        if (!survival() && scrolling && button == 0) { scrolling = false; return true; }
+        return survival() && !waitingForStock() && super.mouseReleased(mx, my, button);
+    }
+
+    @Override public boolean keyPressed(int key, int scan, int modifiers) {
+        if (survival()) {
+            if (BackpackKey.OPEN_KEY.matches(key, scan) && !getRecipeBookComponent().isVisible()) {
+                onClose();
                 return true;
             }
+            return !waitingForStock() && super.keyPressed(key, scan, modifiers);
         }
-        return super.mouseClicked(mx, my, button);
+        if (key == GLFW.GLFW_KEY_ESCAPE) { onClose(); return true; }
+        if (isSearch() && search.keyPressed(key, scan, modifiers)) return true;
+        if (!isSearch() && (minecraft.options.keyInventory.matches(key, scan) || BackpackKey.OPEN_KEY.matches(key, scan))) {
+            onClose();
+            return true;
+        }
+        return false;
+    }
+
+    @Override public boolean charTyped(char c, int modifiers) {
+        return survival() ? super.charTyped(c, modifiers) : isSearch() && search.charTyped(c, modifiers);
     }
 }

@@ -6,17 +6,24 @@ Minecraft 1.21.1 / Java 21. Prototype: Fabric, Forge and NeoForge source sets.
 ## Default entry point
 
 Install the mod on both sides, enter Survival, and press **B** (configurable).
-The upper grid uses the registered creative tabs, including tabs added by mods.
-Click your inventory below to deposit; click an upper slot to withdraw.
-Left click transfers up to one normal stack; right click transfers one item.
-Zero-stock entries are dimmed; nonzero counts appear at the lower right.
-Hover over a catalog item for the exact count. An inventory that cannot accept
-the entire withdrawal leaves the remainder in storage.
+Category tabs use the regular creative layout: catalog above, quickbar below.
+Search has its own compass tab. The bottom-right chest tab is the actual survival
+inventory, with armor, offhand, 2×2 crafting, and the recipe book instead of a
+creative deletion slot. They share the real survival cursor.
 
-The screen uses vanilla creative sprites and a custom survival interaction layer.
-This is not a replacement for the actual creative-mode screen. No creative give
-or clone actions are available. Modded entries supplied by creative tabs follow
-those tabs; search also includes enabled item defaults and stored variants.
+- With an empty cursor, left-click a catalog item to pick up at most one legal
+  stack, or right-click to take the larger half of that stack.
+- To store items, pick them up normally and click anywhere in a catalog grid:
+  left-click stores the carried stack, right-click stores one. Shift-click a
+  quickbar item in a catalog tab as a shortcut. Storage indexes the actual item,
+  regardless of which catalog cell is clicked.
+- Zero-stock entries are dimmed; nonzero counts appear at the lower right.
+  Hover over an item for its exact count. Mod-added tabs populate automatically;
+  page arrows appear if they do not fit. The saved-hotbar tab is a finite-stock
+  preview, not a creative save/load or item-copy shortcut.
+
+Client and dedicated server must both use the same build. Existing stock data
+is unchanged by the new UI and networking.
 Stacks differing in data components are separate records. Storage survives
 logout/restart and is attached to a world/player identity, not to an item stack.
 
@@ -57,6 +64,6 @@ Build artifacts, if the builds pass, are under the individual loader's
 
 For an in-game smoke test, first use a disposable world: deposit and withdraw
 ordinary and modded stacks, check two distinct damaged tools, fill all 36
-inventory slots and try withdrawing, then relaunch and check the saved counts.
+inventory slots and verify a withdrawal still goes to the cursor, then relaunch and check the saved counts.
 Repeat with a mod that adds a custom creative tab on each loader. For dedicated
 servers confirm the host and client use matching mod builds.
