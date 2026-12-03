@@ -10,8 +10,10 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import io.github.harryhello.creativebackpack.api.BackpackId;
 import io.github.harryhello.creativebackpack.core.BackpackInventory;
@@ -40,6 +42,20 @@ final class BackpackStorage extends SavedData {
         new Factory<>(BackpackStorage::new, BackpackStorage::load, DATA_FIX);
     private final BackpackInventory<StackKey> ledger = new BackpackInventory<>();
     private final List<CompoundTag> unresolved = new ArrayList<>();
+
+    private final Set<StackKey> stockUpdates = new LinkedHashSet<>();
+
+    boolean queueStockUpdates(Set<StackKey> keys) {
+        boolean schedule = stockUpdates.isEmpty();
+        stockUpdates.addAll(keys);
+        return schedule;
+    }
+
+    Set<StackKey> drainStockUpdates() {
+        var updates = new LinkedHashSet<>(stockUpdates);
+        stockUpdates.clear();
+        return updates;
+    }
 
     private boolean autoPickup;
     private boolean recipeInputsOff;

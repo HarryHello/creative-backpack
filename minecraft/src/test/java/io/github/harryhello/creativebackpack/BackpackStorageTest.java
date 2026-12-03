@@ -141,7 +141,87 @@ public final class BackpackStorageTest {
         Files.writeString(rules, "allowRecipeBook=false\n");
         BackpackPolicy.load(config);
         check(!BackpackPolicy.allowsRecipeBook(), "pack owner can disable recipe integration");
+        verifyTransfers(directory, registries);
         System.out.println("BackpackStorage: legacy isolation, exact counts, dirty writes and restart checks passed");
+    }
+
+    private static void verifyTransfers(Path directory, RegistryAccess registries) {
+        var bag = new BackpackStorage();
+        var stone = new ItemStack(Items.STONE);
+        var used = new ItemStack(Items.DIAMOND_PICKAXE);
+        used.setDamageValue(5);
+        var newPick = new ItemStack(Items.DIAMOND_PICKAXE);
+        var stoneKey = new StackKey(stone);
+        var usedKey = new StackKey(used);
+        var newKey = new StackKey(newPick);
+        var changes = new java.util.ArrayList<java.util.Set<StackKey>>();
+        var valid = new java.util.concurrent.atomic.AtomicBoolean(true);
+        java.util.function.Supplier<PendingBackpackTransfer> begin = () ->
+            new PendingBackpackTransfer(bag, () -> true, valid::get,
+                keys -> changes.add(java.util.Set.copyOf(keys)));
+
+        var offered = stone.copyWithCount(70);
+        try (var preview = begin.get()) {
+            check(preview.insert(offered).getCount() == 6, "oversized offer returns an exact remainder");
+            check(offered.getCount() == 70, "insertion never mutates the caller's stack");
+            check(preview.getCount(stone).intValueExact() == 64, "preview reads staged stock");
+            check(bag.ledger().count(stoneKey).signum() == 0, "live ledger does not expose tentative stock");
+            check(preview.extract(stone, 200).getCount() == 64, "output is capped to a legal stack");
+            check(preview.extract(stone, 1).isEmpty(), "staged output is not available twice");
+            preview.insert(used);
+        }
+        check(!bag.isDirty() && changes.isEmpty() && bag.ledger().count(usedKey).signum() == 0,
+            "aborting neither changes the ledger nor dirties or notifies the bag");
+
+        try (var transfer = begin.get()) {
+            check(transfer.insert(stone.copyWithCount(12)).isEmpty(), "accept a normal stack");
+            transfer.insert(used);
+            transfer.insert(used);
+            transfer.insert(newPick);
+            check(transfer.commit(), "commit the batch");
+        }
+        check(bag.isDirty() && changes.getFirst().equals(java.util.Set.of(stoneKey, usedKey, newKey)),
+            "mark dirty and notify exactly the changed identities once");
+
+        try (var transfer = begin.get()) {
+            var output = transfer.extract(used, 2);
+            check(output.getCount() == 1 && output.getDamageValue() == 5,
+                "extract one independent item, with its durability intact");
+            check(transfer.getCount(newPick).equals(BigInteger.ONE), "does not debit unused gear");
+            check(transfer.extract(stone, 20).getCount() == 12, "cap output to actual availability");
+            check(transfer.commit(), "commit withdrawal");
+        }
+        check(!bag.ledger().snapshot().containsKey(stoneKey), "zero balance removes the key");
+
+        try (var stale = begin.get(); var newer = begin.get()) {
+            check(stale.extract(used, 1).getCount() == 1, "stage stock still visible to a second transfer");
+            stale.insert(stone);
+            newer.extract(used, 1);
+            check(newer.commit() && !stale.commit(), "stale read cannot overwrite another transfer");
+        }
+        check(bag.ledger().count(usedKey).signum() == 0 && bag.ledger().count(stoneKey).signum() == 0,
+            "conflict aborts the whole batch, not just the conflicted key");
+        try (var revoked = begin.get()) {
+            revoked.extract(newPick, 1);
+            valid.set(false);
+            check(!revoked.commit(), "access is revalidated before commit");
+        }
+        check(bag.ledger().count(newKey).equals(BigInteger.ONE) && changes.size() == 3,
+            "revoked and conflicting transfers are never signaled or applied");
+
+        valid.set(true);
+        try (var unchanged = begin.get()) {
+            unchanged.extract(newPick, 1);
+            unchanged.insert(newPick);
+            check(unchanged.commit() && changes.size() == 3, "zero net change sends no update");
+        }
+        Path output = directory.resolve("transfer-test.dat");
+        bag.save(output.toFile(), registries);
+        var reopened = new DimensionDataStorage(directory.toFile(), DataFixers.getDataFixer(), registries)
+            .get(FACTORY, "transfer-test");
+        check(reopened != null && reopened.ledger().snapshot().equals(bag.ledger().snapshot()),
+            "committed transfers survive reload using the same save format");
+        System.out.println("BackpackTransfer: preview, abort, exact extraction, commit, conflict and persistence checks passed");
     }
 
     private static void check(boolean condition, String message) {

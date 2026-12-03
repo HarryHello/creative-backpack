@@ -24,6 +24,20 @@ public final class BackpackInventory<K> {
         counts.merge(key, quantity, BigInteger::add);
     }
 
+    /** Apply an already authorized batch; validate all resulting counts before mutating anything. */
+    public void applyDeltas(Map<K, BigInteger> deltas) {
+        var balances = new LinkedHashMap<K, BigInteger>();
+        deltas.forEach((key, delta) -> {
+            var balance = count(key).add(delta);
+            if (balance.signum() < 0) throw new IllegalArgumentException("Negative stock");
+            balances.put(key, balance);
+        });
+        balances.forEach((key, balance) -> {
+            if (balance.signum() == 0) counts.remove(key);
+            else counts.put(key, balance);
+        });
+    }
+
     /**
      * Offers at most one legal stack to the destination. The callback must return the actual
      * number accepted (including zero) and must not mutate this ledger or throw after inserting.

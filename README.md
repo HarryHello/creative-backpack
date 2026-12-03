@@ -125,6 +125,47 @@ owner. Clients send actions for their current server-issued session only; they
 cannot choose an arbitrary storage ID. The API does not force-load chunks and
 does not include a block, recipe, removal API or permission system.
 
+### Automation (add-on API)
+
+A block opening a backpack is not automatically an item transport endpoint.
+An add-on can expose its own input, output, or filtered side through its
+loader's item transport API. Bind it to an **existing shared** backpack ID;
+player-personal bags are not available through this automation API. As with
+opening the UI, check the live block and its configured ID, the already-loaded
+chunk and the access policy. Use an input or output guard appropriate to the
+specific side and operation. Do not trust any ID sent by a client.
+
+On the logical server thread, use
+`BackpackAccess.beginTransfer(server, id, guard)` within one tick:
+
+- `getCount(sample)` reads an exact `BigInteger` count for that item and its
+  complete data components, including changes staged in this transfer.
+- `insert(offered)` stages up to one legal stack and returns what was not
+  accepted, without modifying the argument.
+- `extract(sample, requested)` stages up to one legal stack of the precise
+  variant, or returns an empty stack. Individually stored variants move one at
+  a time. An output endpoint chooses which variant to offer.
+- Scope a transfer with try-with-resources. Closing without `commit()` makes
+  it a preview or rollback. A false commit result means nothing was applied
+  (the guard changed, the tick ended, or an observed stock count changed).
+  Publish the result only after commit. No API sets arbitrary counts.
+
+For example, a controlled input endpoint can begin a transfer with the
+side's input guard, stage the offered stack, call `commit()`, and report the
+original stack intact on failure or the staged remainder on success. In a
+simulation, return the prospective remainder without committing and repeat
+the checks during the real call. Only the real caller may deduct the amount
+accepted. For output, do not hand out a staged result on a failed commit.
+
+This is a loader-neutral staged operation for one backpack, not a transaction
+over another mod's inventories or disk files. An adapter must coordinate both
+ends of the move; in particular, an adapter participating in Fabric Transfer
+API transactions must honor their final commit and rollback. Do not commit
+the backpack on a simulated call or on a nested Fabric transaction that can
+still abort. Do not use a late fallible commit after another inventory has
+committed irreversibly. Loader-specific endpoints and their transaction
+bridges are not included in the base mod. The stock file format is unchanged.
+
 ## Build / verify
 
 Install JDK 21 and Gradle 8.10.2. Run from the root:

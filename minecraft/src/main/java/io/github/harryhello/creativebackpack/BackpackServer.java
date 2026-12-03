@@ -4,15 +4,20 @@ import java.math.BigInteger;
 import com.mojang.logging.LogUtils;
 import java.util.Collections;
 import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
 import java.util.Locale;
 import net.minecraft.core.registries.BuiltInRegistries;
 import java.util.WeakHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BiConsumer;
+import java.util.function.BooleanSupplier;
 import java.util.function.Predicate;
 import io.github.harryhello.creativebackpack.api.BackpackId;
+import io.github.harryhello.creativebackpack.api.BackpackTransfer;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.TickTask;
 import org.slf4j.Logger;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.inventory.AbstractContainerMenu;
@@ -46,6 +51,55 @@ public final class BackpackServer {
     public static BackpackId createShared(MinecraftServer server) {
         if (!server.isSameThread()) throw new IllegalStateException("Call on the logical server thread");
         return BackpackStorage.createShared(server);
+    }
+
+    /** Implementation of BackpackAccess.beginTransfer. */
+    public static Optional<BackpackTransfer> beginTransfer(MinecraftServer server, BackpackId id,
+                                                           BooleanSupplier guard) {
+        if (!server.isSameThread()) throw new IllegalStateException("Call on the logical server thread");
+        if (id.kind() != BackpackId.Kind.SHARED || !allowsTransfer(guard)) return Optional.empty();
+        var bag = BackpackStorage.existing(server, id);
+        if (bag == null) return Optional.empty();
+        int tick = server.getTickCount();
+        return Optional.of(new PendingBackpackTransfer(bag, server::isSameThread,
+            () -> server.getTickCount() == tick && allowsTransfer(guard),
+            keys -> queueAutomationUpdate(server, id, bag, keys)));
+    }
+
+    private static boolean allowsTransfer(BooleanSupplier guard) {
+        try {
+            return guard.getAsBoolean();
+        } catch (RuntimeException ex) {
+            LOGGER.warn("Creative Backpack add-on denied a transfer after its guard failed", ex);
+            return false;
+        }
+    }
+
+    private static void queueAutomationUpdate(MinecraftServer server, BackpackId id, BackpackStorage bag,
+                                              Set<StackKey> keys) {
+        if (SESSIONS.isEmpty() || !bag.queueStockUpdates(keys)) return;
+        // No network or add-on callbacks while the caller is still applying its own half of the transfer.
+        server.tell(new TickTask(server.getTickCount(), () -> {
+            var updates = bag.drainStockUpdates();
+            for (var viewer : server.getPlayerList().getPlayers()) {
+                var session = SESSIONS.get(viewer);
+                if (session == null || !session.id().equals(id)) continue;
+                if (!canUse(viewer, id, session.guard(), session.menu())) {
+                    revoke(viewer, session);
+                    continue;
+                }
+                boolean pageChanged = session.panel();
+                if (!session.panel()) {
+                    for (var key : updates) {
+                        if (key.individual()) pageChanged = true;
+                        else transport.accept(viewer, new Stock(STOCK, session.token(), key.stack(1),
+                            bag.ledger().count(key).toString(), false));
+                    }
+                }
+                if (pageChanged)
+                    transport.accept(viewer, signal(PAGE_CHANGED, session.token()));
+            }
+        }));
     }
 
     public static boolean open(ServerPlayer player, BackpackId id, Predicate<ServerPlayer> guard) {

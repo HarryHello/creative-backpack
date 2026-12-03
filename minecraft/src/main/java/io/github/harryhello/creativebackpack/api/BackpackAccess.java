@@ -1,6 +1,8 @@
 package io.github.harryhello.creativebackpack.api;
 
 import java.util.Objects;
+import java.util.Optional;
+import java.util.function.BooleanSupplier;
 import java.util.function.Predicate;
 import io.github.harryhello.creativebackpack.BackpackPolicy;
 import io.github.harryhello.creativebackpack.BackpackServer;
@@ -30,6 +32,19 @@ public final class BackpackAccess {
     public static boolean openPanel(ServerPlayer player, BackpackId id, Predicate<ServerPlayer> guard) {
         return BackpackServer.open(player, Objects.requireNonNull(id), Objects.requireNonNull(guard), true);
     }
+    /**
+     * Start a transfer with an existing shared bag, from a trusted server-side add-on.
+     * Returns empty for personal or missing bags, or when the guard denies access.
+     * The guard runs at open and commit; it must be side-effect-free and verify the
+     * actual bound block/side and access policy without loading chunks. An ID alone
+     * is not authority. Close without committing to simulate or discard a transfer.
+     */
+    public static Optional<BackpackTransfer> beginTransfer(MinecraftServer server, BackpackId id,
+                                                           BooleanSupplier guard) {
+        return BackpackServer.beginTransfer(Objects.requireNonNull(server), Objects.requireNonNull(id),
+            Objects.requireNonNull(guard));
+    }
+
     /**
      * Add an upgrade/eligibility provider. Its result is consulted on the server thread in
      * managed mode, and can never override the operator's off policy.
