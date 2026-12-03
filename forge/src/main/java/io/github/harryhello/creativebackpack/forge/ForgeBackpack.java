@@ -12,16 +12,18 @@ import net.minecraftforge.network.SimpleChannel;
 @Mod("creative_backpack")
 public final class ForgeBackpack {
     static final SimpleChannel CHANNEL = ChannelBuilder.named("creative_backpack:network")
-        .networkProtocolVersion(2).simpleChannel();
+        .networkProtocolVersion(3).simpleChannel();
 
     public ForgeBackpack() {
         CHANNEL.messageBuilder(Action.class, NetworkDirection.PLAY_TO_SERVER).codec(Action.CODEC)
             .consumerMainThread((action, context) -> {
                 var player = context.getSender();
-                if (player != null) BackpackServer.handle(player, action, stock -> CHANNEL.send(stock, PacketDistributor.PLAYER.with(player)));
+                if (player != null) BackpackServer.handle(player, action);
             }).add();
         CHANNEL.messageBuilder(Stock.class, NetworkDirection.PLAY_TO_CLIENT).codec(Stock.CODEC)
             .consumerMainThread((stock, context) -> ForgeBackpackClient.receive(stock)).add();
         CHANNEL.build();
+        BackpackServer.bindTransport(player -> true,
+            (player, stock) -> CHANNEL.send(stock, PacketDistributor.PLAYER.with(player)));
     }
 }

@@ -25,10 +25,8 @@ creative deletion slot. They share the real survival cursor.
   page arrows appear if they do not fit. The saved-hotbar tab is a finite-stock
   preview, not a creative save/load or item-copy shortcut.
 
-Client and dedicated server must both use the same build. Existing stock data
-is unchanged by the new UI and networking.
-Stacks differing in data components are separate records. Storage survives
-logout/restart and is attached to a world/player identity, not to an item stack.
+Client and dedicated server must both use the same build. Stacks differing
+in data components are separate records. Back up the world before upgrading.
 
 ## Source layout
 
@@ -37,10 +35,37 @@ logout/restart and is attached to a world/player identity, not to an item stack.
   persistence, and packet models using Mojang mappings.
 - `fabric/`, `forge/`, `neoforge/`: loader initialization, key binding and networking.
 
-The default adapter opens `player/<uuid>`. Future item and block adapters can
-resolve an authorized scope of their own or reference that scope. The alpha
-packages the key adapter with the core; standalone item/block add-ons and a
-stable entry-point API are not included yet.
+## Storage and add-on entry points
+
+The B key opens a personal bag keyed by the player's UUID. Each bag saves to
+its own compressed NBT file in the overworld save's `data/` directory:
+`creative_backpack_player_<uuid>.dat` or `creative_backpack_shared_<uuid>.dat`.
+Only the addressed shard is loaded; Minecraft retains opened shards in memory
+until the world unloads. Dirty shards replace their individual files on save.
+Counts remain independent of Minecraft stack size.
+
+On first access, an existing player's entries are copied from the legacy
+`creative_backpack.dat` if no new shard exists. The legacy file is read-only
+and remains available for players who haven't logged in; entries the current
+game can't decode are preserved. An unreadable existing shard is not silently
+replaced with an empty or legacy copy. Don't downgrade a migrated world to an
+older build in place: it will only see the earlier legacy data.
+
+Server-side add-ons can call `BackpackAccess.create(server)` and store the
+resulting shared UUID in a block or item. They reconstruct the address using
+`BackpackId.shared(uuid)` and call `BackpackAccess.open(player, id, guard)` on
+interaction. To target the player's B-key bag instead, use
+`BackpackId.personal(player.getUUID())`. Multiple access points may reference
+the same shared UUID. Store the ID only, never the stock, in a block entity
+or component. Removing an access point doesn't erase the bag.
+
+The ID grants no permission. On the logical server thread the add-on supplies
+a guard checking the actual access point, loaded chunk, dimension, distance
+and any ACL. The guard is checked when opening and again on each storage action
+and shared-stock notification. The personal namespace also enforces its UUID
+owner. Clients send actions for their current server-issued session only; they
+cannot choose an arbitrary storage ID. The API does not force-load chunks and
+does not include a block, recipe, removal API or permission system.
 
 ## Build / verify
 

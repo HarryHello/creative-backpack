@@ -8,32 +8,36 @@ import net.minecraft.world.item.ItemStack;
 
 public final class BackpackPackets {
     public static final String ID = "creative_backpack";
-    public static final int OPEN = 0, DEPOSIT_HOTBAR = 1, PICK_UP = 2, DEPOSIT_CURSOR = 3;
+    public static final int OPEN = 0, DEPOSIT_HOTBAR = 1, PICK_UP = 2, DEPOSIT_CURSOR = 3, CLOSE = 4;
+    public static final int SHOW = 0, STOCK = 1, HIDE = 2;
     private BackpackPackets() {}
 
-    public record Action(int kind, int slot, boolean rightClick, ItemStack stack) implements CustomPacketPayload {
-        public static final Type<Action> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath(ID, "action_v2"));
+    public record Action(int kind, long session, int slot, boolean rightClick, ItemStack stack) implements CustomPacketPayload {
+        public static final Type<Action> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath(ID, "action_v3"));
         public static final StreamCodec<RegistryFriendlyByteBuf, Action> CODEC = new StreamCodec<>() {
             @Override public Action decode(RegistryFriendlyByteBuf buf) {
-                return new Action(buf.readUnsignedByte(), buf.readVarInt(), buf.readBoolean(), ItemStack.OPTIONAL_STREAM_CODEC.decode(buf));
+                return new Action(buf.readUnsignedByte(), buf.readVarLong(), buf.readVarInt(),
+                    buf.readBoolean(), ItemStack.OPTIONAL_STREAM_CODEC.decode(buf));
             }
             @Override public void encode(RegistryFriendlyByteBuf buf, Action action) {
-                buf.writeByte(action.kind); buf.writeVarInt(action.slot); buf.writeBoolean(action.rightClick);
-                ItemStack.OPTIONAL_STREAM_CODEC.encode(buf, action.stack);
+                buf.writeByte(action.kind); buf.writeVarLong(action.session); buf.writeVarInt(action.slot);
+                buf.writeBoolean(action.rightClick); ItemStack.OPTIONAL_STREAM_CODEC.encode(buf, action.stack);
             }
         };
         @Override public Type<Action> type() { return TYPE; }
     }
 
-    /** Empty stack marks the beginning of a new inventory snapshot. */
-    public record Stock(ItemStack stack, String count, boolean response) implements CustomPacketPayload {
-        public static final Type<Stock> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath(ID, "stock_v2"));
+    public record Stock(int kind, long session, ItemStack stack, String count, boolean response) implements CustomPacketPayload {
+        public static final Type<Stock> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath(ID, "stock_v3"));
         public static final StreamCodec<RegistryFriendlyByteBuf, Stock> CODEC = new StreamCodec<>() {
             @Override public Stock decode(RegistryFriendlyByteBuf buf) {
-                return new Stock(ItemStack.OPTIONAL_STREAM_CODEC.decode(buf), buf.readUtf(), buf.readBoolean());
+                return new Stock(buf.readUnsignedByte(), buf.readVarLong(),
+                    ItemStack.OPTIONAL_STREAM_CODEC.decode(buf), buf.readUtf(), buf.readBoolean());
             }
             @Override public void encode(RegistryFriendlyByteBuf buf, Stock stock) {
-                ItemStack.OPTIONAL_STREAM_CODEC.encode(buf, stock.stack); buf.writeUtf(stock.count); buf.writeBoolean(stock.response);
+                buf.writeByte(stock.kind); buf.writeVarLong(stock.session);
+                ItemStack.OPTIONAL_STREAM_CODEC.encode(buf, stock.stack);
+                buf.writeUtf(stock.count); buf.writeBoolean(stock.response);
             }
         };
         @Override public Type<Stock> type() { return TYPE; }

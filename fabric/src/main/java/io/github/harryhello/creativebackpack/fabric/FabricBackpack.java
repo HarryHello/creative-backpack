@@ -11,7 +11,8 @@ public final class FabricBackpack implements ModInitializer {
     @Override public void onInitialize() {
         PayloadTypeRegistry.playC2S().register(Action.TYPE, Action.CODEC);
         PayloadTypeRegistry.playS2C().register(Stock.TYPE, Stock.CODEC);
+        BackpackServer.bindTransport(player -> ServerPlayNetworking.canSend(player, Stock.TYPE), ServerPlayNetworking::send);
         ServerPlayNetworking.registerGlobalReceiver(Action.TYPE, (message, context) ->
-            context.server().execute(() -> BackpackServer.handle(context.player(), message, context.responseSender()::sendPacket)));
+            context.server().execute(() -> BackpackServer.handle(context.player(), message)));
     }
 }

@@ -33,6 +33,7 @@ public final class BackpackScreen extends InventoryScreen {
     private static final int SEARCH_CELL = 6, INVENTORY_CELL = 13;
     private static final String SPRITES = "container/creative_inventory/";
     private final Consumer<Action> send;
+    private final long session;
     private final FadedItemLayer fadedItems = new FadedItemLayer();
     private final Map<StackKey, BigInteger> counts = new LinkedHashMap<>();
     private final List<CreativeModeTab[]> pages = new ArrayList<>();
@@ -44,10 +45,13 @@ public final class BackpackScreen extends InventoryScreen {
     private boolean catalogDirty, scrolling, navigationClick;
     private long stockReplyDeadline;
 
-    public BackpackScreen(Player player, Consumer<Action> send) {
+    public BackpackScreen(Player player, long session, Consumer<Action> send) {
         super(player);
+        this.session = session;
         this.send = send;
     }
+
+    long session() { return session; }
 
     @Override protected void init() {
         super.init();
@@ -69,6 +73,7 @@ public final class BackpackScreen extends InventoryScreen {
     }
 
     @Override public void removed() {
+        send.accept(new Action(CLOSE, session, 0, false, ItemStack.EMPTY));
         fadedItems.close();
         super.removed();
     }
@@ -355,7 +360,7 @@ public final class BackpackScreen extends InventoryScreen {
     private void sendStockAction(int kind, int slot, boolean right, ItemStack stack) {
         if (waitingForStock()) return;
         stockReplyDeadline = Util.getMillis() + 3000;
-        send.accept(new Action(kind, slot, right, stack.copyWithCount(1)));
+        send.accept(new Action(kind, session, slot, right, stack.copyWithCount(1)));
     }
 
     @Override public boolean mouseScrolled(double mx, double my, double horizontal, double vertical) {

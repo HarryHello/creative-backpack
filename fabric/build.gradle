@@ -7,3 +7,14 @@ dependencies {
     modImplementation 'net.fabricmc:fabric-loader:0.16.14'
     modImplementation 'net.fabricmc.fabric-api:fabric-api:0.116.7+1.21.1'
 }
+
+sourceSets.test.java.srcDir '../minecraft/src/test/java'
+def verifyShardStorage = tasks.register('verifyShardStorage', JavaExec) {
+    dependsOn tasks.named('testClasses')
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'io.github.harryhello.creativebackpack.BackpackStorageTest'
+    javaLauncher = javaToolchains.launcherFor(java.toolchain)
+    workingDir = layout.buildDirectory.dir('storage-smoke').get().asFile
+    doFirst { workingDir.mkdirs() }
+}
+tasks.named('check') { dependsOn verifyShardStorage }
