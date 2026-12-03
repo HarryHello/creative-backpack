@@ -1,0 +1,8 @@
+plugins { id 'net.minecraftforge.gradle' version '6.0.43' }
+apply from: '../minecraft/java-common.gradle'
+
+minecraft {
+    mappings channel: 'official', version: '1.21.1'
+    reobf = false
+}
+dependencies { minecraft 'net.minecraftforge:forge:1.21.1-52.1.0' }

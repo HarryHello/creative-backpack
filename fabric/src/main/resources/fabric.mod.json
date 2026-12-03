@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "id": "creative_backpack",
+  "version": "0.1.0-alpha.1",
+  "name": "Creative Backpack",
+  "description": "A creative-style catalog backed by your own survival inventory.",
+  "license": "MIT",
+  "entrypoints": {
+    "main": ["io.github.harryhello.creativebackpack.fabric.FabricBackpack"],
+    "client": ["io.github.harryhello.creativebackpack.fabric.FabricBackpackClient"]
+  },
+  "depends": {"fabricloader": ">=0.16.14", "fabric-api": "*", "minecraft": "1.21.1", "java": ">=21"}
+}

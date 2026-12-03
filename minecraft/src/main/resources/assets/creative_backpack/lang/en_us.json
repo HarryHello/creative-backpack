@@ -1,0 +1,9 @@
+{
+  "creative_backpack.title": "Creative Backpack",
+  "creative_backpack.search": "Search items",
+  "creative_backpack.inventory": "Inventory • click to deposit",
+  "creative_backpack.all": "All items",
+  "creative_backpack.stored": "Stored: %s",
+  "key.creative_backpack.open": "Open Creative Backpack",
+  "key.categories.creative_backpack": "Creative Backpack"
+}

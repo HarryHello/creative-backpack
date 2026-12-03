@@ -1,0 +1,14 @@
+modLoader="javafml"
+loaderVersion="[4,)"
+license="MIT"
+[[mods]]
+modId="creative_backpack"
+version="0.1.0-alpha.1"
+displayName="Creative Backpack"
+description="A creative-style catalog backed by your own survival inventory."
+[[dependencies.creative_backpack]]
+modId="minecraft"
+type="required"
+versionRange="[1.21.1,1.21.2)"
+ordering="NONE"
+side="BOTH"

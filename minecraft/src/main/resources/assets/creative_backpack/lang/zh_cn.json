@@ -1,0 +1,9 @@
+{
+  "creative_backpack.title": "创造背包",
+  "creative_backpack.search": "搜索物品",
+  "creative_backpack.inventory": "物品栏 • 点击存入",
+  "creative_backpack.all": "全部物品",
+  "creative_backpack.stored": "库存：%s",
+  "key.creative_backpack.open": "打开创造背包",
+  "key.categories.creative_backpack": "创造背包"
+}
