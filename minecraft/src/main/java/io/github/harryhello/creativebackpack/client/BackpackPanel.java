@@ -11,22 +11,20 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 import net.minecraft.client.gui.screens.recipebook.RecipeBookComponent;
 import net.minecraft.client.gui.screens.recipebook.RecipeUpdateListener;
-import net.minecraft.network.chat.Component;
 import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.item.Items;
 import net.minecraft.world.level.GameType;
 import org.lwjgl.glfw.GLFW;
 import static io.github.harryhello.creativebackpack.BackpackPackets.*;
 
 /** The creative-style catalog occupies the left recipe-book area of a live vanilla menu. */
 public final class BackpackPanel {
-    private static final int GAP = 5, MARGIN = 4, TAB_TOP = 28, TAB_BOTTOM = 24, BUTTON = 17;
+    private static final int GAP = 5, MARGIN = 4, TAB_TOP = 28, TAB_BOTTOM = 24;
     private static AbstractContainerScreen<?> host;
     private static BackpackScreen catalog;
     private static long pendingUntil;
     private static float scale = 1;
-    private static int x, y, buttonX, buttonY;
+    private static int x, y;
     private static int capturedButton = -1;
 
     private BackpackPanel() {}
@@ -48,7 +46,7 @@ public final class BackpackPanel {
         if (catalog != null) catalog.tickPanel();
     }
 
-    private static void toggle(Screen screen) {
+    static void toggle(Screen screen) {
         if (!supports(screen)) return;
         if (open(screen)) {
             close();
@@ -121,7 +119,13 @@ public final class BackpackPanel {
         layout.creativeBackpack$left(next);
     }
 
-    public static void prepare(Screen screen) {
+    public static void prepareWithButton(Screen screen) {
+        prepare(screen);
+        if (screen instanceof AbstractContainerScreen<?> container)
+            BackpackToggleButton.place(container, supports(screen));
+    }
+
+    private static void prepare(Screen screen) {
         if (!open(screen)) return;
         var recipe = recipeBook(host);
         // A resize or a different mod can restore recipe visibility without using its button.
@@ -148,28 +152,19 @@ public final class BackpackPanel {
         moveHost(host, nextLeft);
     }
 
-    public static void render(Screen screen, GuiGraphics gui, int mx, int my, int left, int top, int menuWidth) {
-        if (!supports(screen)) return;
+    public static void render(Screen screen, GuiGraphics gui, int mx, int my) {
+        if (!open(screen) || !supports(screen)) return;
         var game = Minecraft.getInstance();
-        buttonX = Math.clamp(left + menuWidth + GAP, 0, Math.max(0, screen.width - BUTTON));
-        buttonY = Math.clamp(top, 0, Math.max(0, screen.height - BUTTON));
-        // When the pair fills the viewport, put the toggle in the menu's top-right border.
-        if (buttonX < left + menuWidth) buttonY = Math.max(0, top - BUTTON - 1);
-        if (open(screen)) {
-            gui.pose().pushPose();
-            try {
-                gui.pose().translate(x, y, 0);
-                gui.pose().scale(scale, scale, 1);
-                catalog.render(gui, (int) Math.floor(localX(mx)), (int) Math.floor(localY(my)), 0);
-            } finally {
-                gui.pose().popPose();
-            }
+        gui.pose().pushPose();
+        try {
+            gui.pose().translate(x, y, 0);
+            gui.pose().scale(scale, scale, 1);
+            catalog.render(gui, (int) Math.floor(localX(mx)), (int) Math.floor(localY(my)), 0);
+        } finally {
+            gui.pose().popPose();
         }
-        gui.fill(buttonX, buttonY, buttonX + BUTTON, buttonY + BUTTON,
-            open(screen) ? 0xffa9a9a9 : 0xff6d6d6d);
-        gui.renderItem(new ItemStack(Items.CHEST), buttonX, buttonY);
         var cursor = ((AbstractContainerScreen<?>) screen).getMenu().getCarried();
-        if (open(screen) && covers(mx, my) && !cursor.isEmpty()) {
+        if (covers(mx, my) && !cursor.isEmpty()) {
             // Faded item compositing happens after the host renders its carried stack.
             gui.pose().pushPose();
             try {
@@ -179,8 +174,6 @@ public final class BackpackPanel {
             } finally {
                 gui.pose().popPose();
             }
-        } else if (cursor.isEmpty() && in(mx, my, buttonX, buttonY, BUTTON, BUTTON)) {
-            gui.renderTooltip(game.font, Component.translatable("key.creative_backpack.open"), mx, my);
         }
     }
 
@@ -223,11 +216,6 @@ public final class BackpackPanel {
 
     public static boolean mouse(Screen screen, double mx, double my, int button) {
         if (!supports(screen)) return false;
-        if (button == GLFW.GLFW_MOUSE_BUTTON_LEFT && in(mx, my, buttonX, buttonY, BUTTON, BUTTON)) {
-            capturedButton = button;
-            toggle(screen);
-            return true;
-        }
         if (!open(screen)) return false;
         if (!covers(mx, my)) {
             catalog.blurSearch();

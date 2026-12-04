@@ -21,7 +21,7 @@ public final class FabricBackpackClient implements ClientModInitializer {
         ScreenEvents.AFTER_INIT.register((game, screen, width, height) -> {
             if (!(screen instanceof AbstractContainerScreen<?> container)) return;
             ScreenEvents.afterRender(screen).register((s, graphics, x, y, tick) ->
-                BackpackPanel.render(s, graphics, x, y, container.leftPos, container.topPos, container.imageWidth));
+                BackpackPanel.render(s, graphics, x, y));
             ScreenKeyboardEvents.allowKeyPress(screen).register((s, key, scan, modifiers) ->
                 !BackpackPanel.key(s, container.hoveredSlot, key, scan, modifiers));
             ScreenMouseEvents.allowMouseClick(screen).register((s, x, y, button) ->

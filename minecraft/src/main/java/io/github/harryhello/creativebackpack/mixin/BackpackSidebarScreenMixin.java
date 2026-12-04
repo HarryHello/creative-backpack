@@ -12,6 +12,6 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 abstract class BackpackSidebarScreenMixin {
     @Inject(method = "renderWithTooltip", at = @At("HEAD"), require = 1)
     private void creativeBackpack$arrangeSidebar(GuiGraphics gfx, int mx, int my, float tick, CallbackInfo ci) {
-        BackpackPanel.prepare((Screen) (Object) this);
+        BackpackPanel.prepareWithButton((Screen) (Object) this);
     }
 }

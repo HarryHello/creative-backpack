@@ -1,6 +1,7 @@
 package io.github.harryhello.creativebackpack.mixin;
 
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
+import net.minecraft.network.chat.Component;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.gen.Accessor;
 
@@ -11,4 +12,9 @@ public interface ContainerScreenLayout {
     @Accessor("topPos") int creativeBackpack$top();
     @Accessor("imageWidth") int creativeBackpack$width();
     @Accessor("imageHeight") int creativeBackpack$height();
+    @Accessor("titleLabelX") int creativeBackpack$titleX();
+    @Accessor("titleLabelY") int creativeBackpack$titleY();
+    @Accessor("inventoryLabelX") int creativeBackpack$inventoryTitleX();
+    @Accessor("inventoryLabelY") int creativeBackpack$inventoryTitleY();
+    @Accessor("playerInventoryTitle") Component creativeBackpack$inventoryTitle();
 }

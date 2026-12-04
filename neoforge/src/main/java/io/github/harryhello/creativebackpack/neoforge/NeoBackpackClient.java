@@ -35,8 +35,7 @@ public final class NeoBackpackClient {
 
     @SubscribeEvent public static void render(ScreenEvent.Render.Post event) {
         if (event.getScreen() instanceof AbstractContainerScreen<?> screen)
-            BackpackPanel.render(screen, event.getGuiGraphics(), event.getMouseX(), event.getMouseY(),
-                screen.getGuiLeft(), screen.getGuiTop(), screen.getXSize());
+            BackpackPanel.render(screen, event.getGuiGraphics(), event.getMouseX(), event.getMouseY());
     }
 
     @SubscribeEvent public static void key(ScreenEvent.KeyPressed.Pre event) {

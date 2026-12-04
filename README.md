@@ -45,7 +45,10 @@ creative-style catalog in the left recipe-book area. The real container stays
 open on the right and keeps its regular slots and cursor. The recipe-book button
 switches back to recipes; the two sidebars never open together. On narrow screens
 the catalog scales to fit rather than covering slots. In supported containers
-without a recipe book, the catalog uses the same left-side position. Click stock
+without a recipe book, the catalog uses the same left-side position. The chest
+button is a native widget in the menu header, not a floating overlay. It looks
+for space beside registered widgets, item slots and labels; if there is no safe
+space, use B (or your configured key). Click stock
 to withdraw, or click the catalog while carrying an item to deposit.
 
 Hover an ordinary inventory/container slot and press **G** (rebindable) to store
