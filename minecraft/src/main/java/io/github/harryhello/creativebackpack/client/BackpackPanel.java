@@ -234,7 +234,8 @@ public final class BackpackPanel {
             gui.fill(left + 172, top, right - 4, top + upper + 3, 0xffc6c6c6);
             gui.blit(texture, right - 4, top, 172, 0, 4, upper);
             gui.fill(left, top + upper, right, top + upper + 3, 0xffc6c6c6);
-            gui.fill(left, top + upper, left + 1, top + upper + 3, 0xffffffff);
+            gui.fill(left, top + upper, left + 1, top + upper + 3, 0xff000000);
+            gui.fill(left + 1, top + upper, left + 2, top + upper + 3, 0xffffffff);
             gui.fill(right - 1, top + upper, right, top + upper + 3, 0xff000000);
             gui.pose().pushPose();
             try {
@@ -434,7 +435,9 @@ public final class BackpackPanel {
     private static boolean covers(double mx, double my) {
         if (chest != null) {
             double lx = localX(mx), ly = localY(my);
-            return catalog.chestTabHit(lx, ly) || in(lx, ly, 0, 0, BackpackScreen.WIDTH, catalog.hotbarY() - 1);
+            boolean nativeHotbar = in(lx, ly, 8, catalog.hotbarY() - 1, 9 * 18, 18);
+            return catalog.chestTabHit(lx, ly)
+                || !nativeHotbar && in(lx, ly, 0, 0, BackpackScreen.WIDTH, catalog.catalogHeight());
         }
         return in(localX(mx), localY(my), 0, -TAB_TOP,
             BackpackScreen.WIDTH, BackpackScreen.HEIGHT + TAB_TOP + TAB_BOTTOM);

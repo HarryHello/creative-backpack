@@ -145,7 +145,7 @@ public final class BackpackScreen extends InventoryScreen {
         var extra = new ArrayList<CreativeModeTab>();
         for (var group : groups) {
             switch (group.getType()) {
-                case INVENTORY -> { if (!embedded()) base[INVENTORY_CELL] = group; }
+                case INVENTORY -> { if (!embedded() || combinedChest()) base[INVENTORY_CELL] = group; }
                 case SEARCH -> base[SEARCH_CELL] = group;
                 default -> {
                     ResourceLocation id = BuiltInRegistries.CREATIVE_MODE_TAB.getKey(group);
@@ -209,9 +209,14 @@ public final class BackpackScreen extends InventoryScreen {
     private int panelX() { return embedded() ? 0 : survival() ? leftPos : (width - WIDTH) / 2; }
     private int panelY() { return embedded() ? 0 : survival() ? topPos : (height - HEIGHT) / 2; }
     void chestLayout(int upper, int rows, int tabs) {
+        boolean changed = combinedChest() != (upper != 0);
         chestHeight = upper;
         chestRows = rows;
         chestTabHeight = tabs;
+        if (changed) {
+            arrangeTabs();
+            page = pageOf(current);
+        }
         row = Math.min(row, maxRow());
     }
 
@@ -490,9 +495,20 @@ public final class BackpackScreen extends InventoryScreen {
             gui.pose().scale(1, tabScale, 1);
             gui.blitSprite(sprite("tab_" + (cell < 7 ? "top_" : "bottom_")
                 + (selected ? "selected_" : "unselected_") + (cell % 7 + 1)), 0, 0, 26, 32);
-            gui.renderItem(group.getIconItem(), 5, cell < 7 ? 9 : 7);
+            if (tabScale == 1) gui.renderItem(group.getIconItem(), 5, cell < 7 ? 9 : 7);
         } finally {
             gui.pose().popPose();
+        }
+        if (tabScale < 1) {
+            gui.pose().pushPose();
+            try {
+                gui.pose().translate(x + 13, y + (cell < 7 ? 17 : 15) * tabScale, 0);
+                float iconScale = Math.min(1, tabScale + 0.14f);
+                gui.pose().scale(iconScale, iconScale, 1);
+                gui.renderItem(group.getIconItem(), -8, -8);
+            } finally {
+                gui.pose().popPose();
+            }
         }
     }
 
@@ -674,7 +690,7 @@ public final class BackpackScreen extends InventoryScreen {
         return tab.getType() == Type.HOTBAR ? Component.translatable("creative_backpack.individual") : tab.getDisplayName();
     }
 
-    private int navigationX() { return panelX() + (combinedChest() ? 163 : embedded() ? 144 : panelWidth() + 2); }
+    private int navigationX() { return panelX() + (combinedChest() ? 130 : embedded() ? 144 : panelWidth() + 2); }
     private int navigationY() { return panelY() + (combinedChest() ? -chestHeight + 1 : embedded() ? panelHeight() + 1 : -21); }
 
     private void drawNavigation(GuiGraphics gui, int mx, int my) {
