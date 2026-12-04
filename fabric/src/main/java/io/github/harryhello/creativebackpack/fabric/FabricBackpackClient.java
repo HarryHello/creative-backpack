@@ -29,7 +29,9 @@ public final class FabricBackpackClient implements ClientModInitializer {
             ScreenMouseEvents.allowMouseRelease(screen).register((s, x, y, button) ->
                 !BackpackPanel.release(s, button));
         });
-        ClientPlayNetworking.registerGlobalReceiver(Stock.TYPE, (stock, context) -> BackpackKey.stock(stock));
+        ClientPlayNetworking.registerGlobalReceiver(Stock.TYPE, (stock, context) -> {
+            if (!FabricLitematicaCompat.accept(stock)) BackpackKey.stock(stock);
+        });
         ClientTickEvents.END_CLIENT_TICK.register(game ->
             BackpackKey.tick(game, ClientPlayNetworking.canSend(Action.TYPE), ClientPlayNetworking::send));
     }

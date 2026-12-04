@@ -27,5 +27,11 @@
   "creative_backpack.view.cycle": "点击切换存入目标",
   "creative_backpack.view.amount": "%s：%s",
   "creative_backpack.view.readonly": "%s：%s（仅查看）",
-  "creative_backpack.view.takeable": "可取：%s"
+  "creative_backpack.view.takeable": "可取：%s",
+  "creative_backpack.independent.sort": "按种类和名称排序独立物品",
+  "creative_backpack.independent.unsort": "恢复原来的物品顺序",
+  "creative_backpack.independent.sort_limit": "独立物品变体太多，已保留原顺序。",
+  "creative_backpack.compat.litematica.on": "投影材料清单计入个人背包库存。建造前请手动取出材料。",
+  "creative_backpack.compat.litematica.off": "投影材料清单仅计入随身物品栏。",
+  "creative_backpack.compat.litematica.unsaved": "仅在本次会话生效，无法保存投影兼容设置。"
 }

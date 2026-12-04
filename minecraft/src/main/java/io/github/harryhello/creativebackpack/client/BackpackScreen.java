@@ -10,6 +10,7 @@ import java.util.function.Consumer;
 import net.minecraft.Util;
 import org.lwjgl.glfw.GLFW;
 import io.github.harryhello.creativebackpack.StackKey;
+import io.github.harryhello.creativebackpack.IndependentDisplayGroups;
 import io.github.harryhello.creativebackpack.core.StockCountLabel;
 import io.github.harryhello.creativebackpack.core.CatalogPageCache;
 import net.minecraft.client.gui.GuiGraphics;
@@ -56,6 +57,7 @@ public final class BackpackScreen extends InventoryScreen {
     private EditBox search;
     private int page, row;
     private boolean showOperatorCatalog;
+    private boolean independentSorted;
     private final CatalogPageCache<StackKey> stash = new CatalogPageCache<>();
     private final List<StackKey> stashReply = new ArrayList<>();
     private int nextPageTicket, pendingPageTicket, pendingPage, receivingTicket;
@@ -222,6 +224,21 @@ public final class BackpackScreen extends InventoryScreen {
         resetStash(true);
     }
 
+    boolean sortIndependentAt(double mx, double my) {
+        // Sorting mods may call this only for our virtual grid, not any real vanilla slot.
+        if (!individual() || search == null || !in(mx, my, panelX() + GRID_X - 1, panelY() + GRID_Y - 1,
+                COLS * SLOT, ROWS * SLOT)) return false;
+        return independentSorted || toggleIndependentSort();
+    }
+
+    private boolean toggleIndependentSort() {
+        if (!individual() || minecraft.player == null || !activeMenu().getCarried().isEmpty()) return false;
+        independentSorted = !independentSorted;
+        row = 0;
+        resetStash(true);
+        return true;
+    }
+
     private void resetStash(boolean queryChanged) {
         if (queryChanged) {
             stash.clear();
@@ -257,7 +274,7 @@ public final class BackpackScreen extends InventoryScreen {
         pendingPage = target;
         pageDeadline = now + 3000;
         queryAfter = now + 55;
-        send.accept(new Action(INDIVIDUAL_PAGE, session, pendingPageTicket, target, false, ItemStack.EMPTY, wireQuery()));
+        send.accept(new Action(INDIVIDUAL_PAGE, session, pendingPageTicket, target, individual() && independentSorted, ItemStack.EMPTY, wireQuery()));
     }
 
     /** Dedicated servers don't know the client's language; include matching registry aliases when they fit. */
@@ -335,7 +352,15 @@ public final class BackpackScreen extends InventoryScreen {
             case PAGE_END -> {
                 String prefix = Integer.toString(receivingTicket) + ":";
                 if (receivingTicket != 0 && message.count().startsWith(prefix)) {
-                    int exact = Integer.parseInt(message.count().substring(prefix.length()));
+                    String extent = message.count().substring(prefix.length());
+                    if (extent.endsWith(":limit") && independentSorted) {
+                        independentSorted = false;
+                        row = 0;
+                        resetStash(true);
+                        minecraft.player.displayClientMessage(Component.translatable("creative_backpack.independent.sort_limit"), true);
+                        return;
+                    }
+                    int exact = Integer.parseInt(extent);
                     if (exact == -2) queryAfter = Util.getMillis() + 75; // server rate-limit retry
                     else {
                         stash.put(pendingPage, stashReply, exact);
@@ -397,7 +422,11 @@ public final class BackpackScreen extends InventoryScreen {
     private void add(Map<StackKey, Boolean> index, ItemStack stack, String query) {
         if (stack.isEmpty()) return;
         var key = new StackKey(stack);
-        if (!counts.containsKey(key) && !OperatorCatalogVisibility.allowDefault(minecraft, stack)) return;
+        if (!counts.containsKey(key)) {
+            if (!OperatorCatalogVisibility.allowDefault(minecraft, stack)) return;
+            if (stack.is(net.minecraft.world.item.Items.ENCHANTED_BOOK)
+                && !IndependentDisplayGroups.groupsExactCopies(stack)) return;
+        }
         String id = BuiltInRegistries.ITEM.getKey(stack.getItem()).toString();
         boolean matches = query.startsWith("#")
             ? stack.getTags().anyMatch(tag -> tag.location().toString().contains(query.substring(1).trim()))
@@ -476,6 +505,12 @@ public final class BackpackScreen extends InventoryScreen {
             search.render(gui, mx, my, tick);
         }
         int left = panelX(), top = panelY();
+        boolean sortHover = individual() && in(mx, my, left + 164, top + 3, 25, 13);
+        if (individual()) {
+            gui.fill(left + 164, top + 3, left + 189, top + 16,
+                sortHover || independentSorted ? 0xffababab : 0xff8a8a8a);
+            gui.drawCenteredString(font, "A–Z", left + 176, top + 5, 0xffeeeeee);
+        }
         boolean targetHover = false;
         if (multi) {
             targetHover = in(mx, my, left + 7, top + 3, 54, 13);
@@ -529,6 +564,9 @@ public final class BackpackScreen extends InventoryScreen {
             }
         }
         drawNavigation(gui, mx, my);
+        if (sortHover && activeMenu().getCarried().isEmpty())
+            gui.renderTooltip(font, Component.translatable(independentSorted ? "creative_backpack.independent.unsort"
+                : "creative_backpack.independent.sort"), mx, my);
         var cursor = activeMenu().getCarried();
         if (!cursor.isEmpty() && !embedded()) {
             gui.pose().pushPose();
@@ -652,6 +690,29 @@ public final class BackpackScreen extends InventoryScreen {
         return false;
     }
 
+    boolean scrollStacks(double mx, double my, boolean out) {
+        if (search == null || !activeMenu().getCarried().isEmpty()) return false;
+        var target = middleTarget(mx, my);
+        if (target != null) return scrollRealSlot(target, out);
+        int gx = panelX() + GRID_X - 1, gy = panelY() + GRID_Y - 1;
+        if (survival() || !in(mx, my, gx, gy, COLS * SLOT, ROWS * SLOT)) return false;
+        if (catalogDirty) rebuild(false);
+        int cell = (int) (my - gy) / SLOT * COLS + (int) (mx - gx) / SLOT;
+        var key = catalogEntry(cell);
+        if (key == null) return false;
+        if (out && !independentCell(cell) && !counts.containsKey(key)) return true;
+        BackpackKey.send(new Action(SCROLL_TRANSFER, session, activeMenu().containerId, -1, !out, key.stack(1)));
+        return true;
+    }
+
+    boolean scrollRealSlot(Slot slot, boolean out) {
+        if (slot == null || !activeMenu().getCarried().isEmpty() || slot.getItem().isEmpty()
+            || !io.github.harryhello.creativebackpack.ContainerAccess.canStash(minecraft.player, activeMenu(), slot)) return false;
+        BackpackKey.send(new Action(out ? SCROLL_TRANSFER : FILL_SLOT, session, activeMenu().containerId, slot.index,
+            out, slot.getItem().copyWithCount(1)));
+        return true;
+    }
+
     ItemStack middleSource(double mx, double my) {
         if (search == null || survival()) return ItemStack.EMPTY;
         int gx = panelX() + GRID_X - 1, gy = panelY() + GRID_Y - 1;
@@ -711,6 +772,8 @@ public final class BackpackScreen extends InventoryScreen {
             }
             return true;
         }
+        if (button == 0 && individual() && in(mx, my, x + 164, y + 3, 25, 13))
+            return toggleIndependentSort();
         if ((isSearch() || individual()) && search.mouseClicked(mx, my, button)) return true;
         if (button != 0 && button != 1) return false;
         if (canScroll() && in(mx, my, x + TRACK_X, y + GRID_Y, 14, 112)) {

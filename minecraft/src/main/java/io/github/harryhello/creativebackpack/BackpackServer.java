@@ -84,7 +84,7 @@ public final class BackpackServer {
             if (data.deleted() || !canUse(viewer, id, session.guard(), session.menu())) {
                 revoke(viewer, session);
             } else if (key != null) {
-                if (key.individual()) transport.accept(viewer, signal(PAGE_CHANGED, session.token()));
+                if (!CatalogStock.grouped(key)) transport.accept(viewer, signal(PAGE_CHANGED, session.token()));
                 else transport.accept(viewer, new Stock(STOCK, session.token(), key.stack(1), data.count(key).toString(), false));
             }
         }
@@ -146,7 +146,7 @@ public final class BackpackServer {
                 }
                 boolean pageChanged = false;
                 for (var key : updates) {
-                    if (key.individual()) pageChanged = true;
+                    if (!CatalogStock.grouped(key)) pageChanged = true;
                     else transport.accept(viewer, new Stock(STOCK, session.token(), key.stack(1),
                         bag.count(key).toString(), false));
                 }
@@ -177,6 +177,8 @@ public final class BackpackServer {
         transport.accept(player, new Stock(panel ? SHOW_PANEL : SHOW, token, ItemStack.EMPTY,
             Integer.toString(menu.containerId), false));
         data.ledger().snapshot().forEach((key, count) ->
+            transport.accept(player, new Stock(STOCK, token, key.stack(1), count.toString(), false)));
+        CatalogStock.maxBooks(player.registryAccess(), data, (key, count) ->
             transport.accept(player, new Stock(STOCK, token, key.stack(1), count.toString(), false)));
         return true;
     }
@@ -331,6 +333,13 @@ public final class BackpackServer {
 
     /** All actions use the server-authorized session; packets cannot select a shared bag. */
     public static void handle(ServerPlayer player, Action action) {
+        if (action.kind() == LITEMATICA_COUNTS) {
+            if (connected.test(player)) {
+                var reply = LitematicaStockCounts.request(player, action);
+                if (reply != null) transport.accept(player, reply);
+            }
+            return;
+        }
         if (action.kind() == WORLD_PICK) {
             pickWorld(player, action);
             return;
@@ -375,13 +384,25 @@ public final class BackpackServer {
         }
         if (action.kind() == VIEW_POLL) return;
         if (action.kind() == INDIVIDUAL_PAGE) {
-            sendPage(player, session, action.slot(), action.menuId(), action.query());
+            sendPage(player, session, action.slot(), action.menuId(), action.query(), action.rightClick());
             return;
         }
         var menu = session.menu();
         var data = session.data();
         if (action.stack().isEmpty()) return;
         var key = new StackKey(action.stack());
+        if (action.kind() == SCROLL_TRANSFER) {
+            if (!BackpackScrollTransfer.allowed(player, menu, action)) return;
+            boolean moved = action.rightClick()
+                ? BackpackScrollTransfer.deposit(player, menu, action.slot(), key, data)
+                : action.slot() == -1 && data.ledger(key).pickUp(key, BackpackScrollTransfer.limit(key), false,
+                    n -> BackpackScrollTransfer.putInInventory(player, key, n)) > 0;
+            if (moved) {
+                menu.broadcastChanges();
+                notifyStock(player, session.id(), data, key, true, false);
+            }
+            return;
+        }
         if (action.kind() == FILL_SLOT) {
             var fill = BackpackGestures.prepareFill(player, menu, action, key);
             if (fill != null && data.ledger(key).pickUp(key, fill.capacity(), false, amount -> {
@@ -506,7 +527,7 @@ public final class BackpackServer {
                 revoke(viewer, session);
                 continue;
             }
-            if (key.individual()) {
+            if (!CatalogStock.grouped(key)) {
                 transport.accept(viewer, new Stock(PAGE_CHANGED, session.token(), ItemStack.EMPTY, "", viewer == player && response));
             } else {
                 transport.accept(viewer, new Stock(STOCK, session.token(), key.stack(1), count, viewer == player && response));
@@ -514,7 +535,7 @@ public final class BackpackServer {
         }
     }
 
-    private static void sendPage(ServerPlayer player, Session session, int page, int ticket, String query) {
+    private static void sendPage(ServerPlayer player, Session session, int page, int ticket, String query, boolean sort) {
         if (page < 0 || ticket <= 0 || (long) page * 45 >= Integer.MAX_VALUE) return;
         String reply = Integer.toString(ticket);
         transport.accept(player, new Stock(PAGE_START, session.token(), ItemStack.EMPTY, reply, false));
@@ -522,10 +543,13 @@ public final class BackpackServer {
             transport.accept(player, new Stock(PAGE_END, session.token(), ItemStack.EMPTY, reply + ":-2", false));
             return;
         }
-        var window = IndependentCatalogPager.read(session.data().independentEntries(), page, query);
+        var entries = session.data().independentEntries();
+        var ordered = sort ? IndependentSortSnapshot.get(player, session.token(), java.util.List.of(session.data()), entries) : null;
+        boolean fallback = sort && ordered == null;
+        var window = IndependentCatalogPager.read(ordered == null ? entries : ordered, page, query);
         for (var stack : window.items())
             transport.accept(player, new Stock(PAGE_ITEM, session.token(), stack, "1", false));
         transport.accept(player, new Stock(PAGE_END, session.token(), ItemStack.EMPTY,
-            reply + ":" + window.exactSize(), window.exactSize() < 0));
+            reply + ":" + window.exactSize() + (fallback ? ":limit" : ""), window.exactSize() < 0));
     }
 }

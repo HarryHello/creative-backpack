@@ -22,10 +22,12 @@ public final class BackpackStorageTest {
         SharedConstants.tryDetectVersion();
         Bootstrap.bootStrap();
         IndependentCatalogPagerTest.verify();
+        LitematicaStockCountsTest.verify();
         var registries = RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY);
         Path directory = Files.createTempDirectory("creative-backpack-sqlite-test-");
         try {
             verifyDatabase(directory, registries);
+            CompositeItemsStorageTest.verify(directory);
             verifyRecipesAndPolicy(directory);
             BackpackRecipePlacementTest.run();
             verifyPagedSql(directory, registries);

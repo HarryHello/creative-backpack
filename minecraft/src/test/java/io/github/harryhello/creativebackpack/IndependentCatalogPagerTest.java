@@ -40,7 +40,20 @@ public final class IndependentCatalogPagerTest {
         var enormous = List.of(Map.entry(new StackKey(drill), BigInteger.TEN.pow(35)));
         var sparse = IndependentCatalogPager.read(enormous, 1_000_000, "diamond_pickaxe");
         check(sparse.items().size() == 45 && sparse.exactSize() == -1, "do not expand unbounded counts to find a later window");
-        System.out.println("IndependentCatalogPager: 8 checks passed");
+        var otherDrill = drill.copy();
+        otherDrill.set(DataComponents.CUSTOM_NAME, Component.literal("Alpha"));
+        var original = List.of(entries.get(1), entries.get(0), Map.entry(new StackKey(otherDrill), BigInteger.TEN.pow(35)));
+        var sorted = IndependentSortSnapshot.sort(original, 3);
+        check(sorted.size() == 3 && sorted.get(0).getKey().equals(new StackKey(otherDrill)) &&
+                sorted.get(1).equals(entries.get(0)) && sorted.get(2).equals(entries.get(1)),
+            "sorting orders type and name but preserves variants and counts");
+        check(original.get(0).equals(entries.get(1)) && sorted.get(0).getValue().equals(BigInteger.TEN.pow(35)),
+            "display sorting does not change the original ledger or expand large quantities");
+        check(IndependentSortSnapshot.sort(original, 2) == null,
+            "over-limit variants fall back instead of silently omitting objects");
+        check(IndependentCatalogPager.read(sorted, 0, "蓝钻").exactSize() == 44,
+            "search over sorted page still matches the exact variant");
+        System.out.println("IndependentCatalogPager: 12 checks passed");
     }
 
     private static void check(boolean result, String problem) {

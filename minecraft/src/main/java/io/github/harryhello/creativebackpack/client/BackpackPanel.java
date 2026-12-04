@@ -178,6 +178,12 @@ public final class BackpackPanel {
         }
     }
 
+    /** Optional sorter integrations should leave vanilla sorting alone unless this returns true. */
+    public static boolean sortIndependent(Screen screen, double mouseX, double mouseY) {
+        if (screen instanceof BackpackScreen backpack) return backpack.sortIndependentAt(mouseX, mouseY);
+        return open(screen) && supports(screen) && catalog.sortIndependentAt(localX(mouseX), localY(mouseY));
+    }
+
     static BackpackRecipeFocus.Hit recipeFocus(Screen screen, double mx, double my) {
         if (!open(screen) || !supports(screen)) return null;
         var hit = catalog.recipeFocus(localX(mx), localY(my));
@@ -254,6 +260,17 @@ public final class BackpackPanel {
         var layout = (ContainerScreenLayout) host;
         return ClientBackpackGestures.slotAt(host.getMenu(),
             mx - layout.creativeBackpack$left(), my - layout.creativeBackpack$top());
+    }
+
+    public static boolean hasScrollView(Screen screen) {
+        return BackpackKey.connected() && (screen instanceof BackpackScreen || open(screen) && supports(screen));
+    }
+
+    public static boolean scrollStacks(Screen screen, double mx, double my, boolean out) {
+        if (!hasScrollView(screen)) return false;
+        if (screen instanceof BackpackScreen book) return book.scrollStacks(mx, my, out);
+        if (covers(mx, my)) return catalog.scrollStacks(localX(mx), localY(my), out);
+        return catalog.scrollRealSlot(hostSlot(mx, my), out);
     }
 
     public static boolean scroll(Screen screen, double mx, double my, double dx, double dy) {

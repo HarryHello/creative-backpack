@@ -36,7 +36,7 @@ final class IndependentCatalogPager {
             var quantity = entry.getValue();
             if (quantity.signum() <= 0) continue;
             var sample = entry.getKey().stack(1);
-            if (!matches(sample, filter, aliases)) continue;
+            if (IndependentDisplayGroups.groupsExactCopies(sample) || !matches(sample, filter, aliases)) continue;
             size = size.add(quantity);
             if (skip.compareTo(quantity) >= 0) {
                 skip = skip.subtract(quantity);

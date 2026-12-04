@@ -29,6 +29,7 @@ final class BackpackStorage {
     private Supplier<Iterable<Map.Entry<StackKey, BigInteger>>> tablePages;
     private Function<StackKey, BigInteger> tableCount;
     private boolean loading;
+    private long independentRevision;
     private long revision = 1, metadataRevision = 1, persistedMetadata;
 
     BackpackStorage() {}
@@ -56,8 +57,13 @@ final class BackpackStorage {
         return readIndependent != null && tablePages != null ? tablePages.get() : ledger(true).orderedEntries();
     }
 
+    long independentRevision() { return independentRevision; }
+
     private void stockChanged(StackKey key) {
-        if (!loading) changes.put(key, ++revision);
+        if (!loading) {
+            changes.put(key, ++revision);
+            if (key.individual()) ++independentRevision;
+        }
     }
     private void metadataChanged() { metadataRevision = ++revision; }
     void loadOrdinary(Consumer<BackpackInventory<StackKey>> read) {

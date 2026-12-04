@@ -119,7 +119,11 @@ final class MultiBackpackViews {
             send(player, session, VIEW_SOURCE, ItemStack.EMPTY,
                 s.index() + "\n" + flags + "\n" + labelType + "\n" + s.name(), false);
         }
-        aggregate(session.sources, false).forEach((key, count) ->
+        var grouped = aggregate(session.sources, false);
+        for (var source : session.sources)
+            CatalogStock.maxBooks(player.registryAccess(), source.bag(),
+                (key, count) -> grouped.merge(key, count, BigInteger::add));
+        grouped.forEach((key, count) ->
             send(player, session, STOCK, key.stack(1), count.toString(), false));
         send(player, session, VIEW_END, ItemStack.EMPTY, Integer.toString(session.destination), false);
         send(player, session, PAGE_CHANGED, ItemStack.EMPTY, "", false);
@@ -175,9 +179,10 @@ final class MultiBackpackViews {
                 send(player, session, VIEW_END, ItemStack.EMPTY, Integer.toString(session.destination), true);
             }
             case VIEW_LOOKUP -> details(player, session, action.stack());
-            case INDIVIDUAL_PAGE -> page(player, session, action.slot(), action.menuId(), action.query());
+            case INDIVIDUAL_PAGE -> page(player, session, action.slot(), action.menuId(), action.query(), action.rightClick());
             case DEPOSIT_CURSOR, DEPOSIT_HOTBAR, PICK_UP -> mutate(player, session, action);
             case FILL_SLOT -> fillSlot(player, session, action);
+            case SCROLL_TRANSFER -> scrollTransfer(player, session, action);
             default -> {}
         }
         return true;
@@ -195,6 +200,37 @@ final class MultiBackpackViews {
             if (count.signum() > 0) out.append(s.index()).append(':').append(count).append(';');
         }
         send(player, session, VIEW_DETAIL, key.stack(1), out.toString(), false);
+    }
+
+    private static void scrollTransfer(ServerPlayer player, Session session, Action action) {
+        if (!BackpackScrollTransfer.allowed(player, session.menu, action)) return;
+        var key = new StackKey(action.stack());
+        var changed = new java.util.LinkedHashSet<Visible>();
+        if (action.rightClick()) {
+            var dest = depositSource(session);
+            if (dest != null && BackpackScrollTransfer.deposit(player, session.menu, action.slot(), key, dest.bag()))
+                changed.add(dest);
+        } else if (action.slot() == -1) {
+            var plan = planWithdrawal(session.sources, key, BackpackScrollTransfer.limit(key));
+            if (plan.isEmpty()) return;
+            for (var source : plan.keySet()) source.bag().ledger(key);
+            int offered = plan.values().stream().mapToInt(Integer::intValue).sum();
+            int remaining = BackpackScrollTransfer.putInInventory(player, key, offered);
+            for (var entry : plan.entrySet()) {
+                int used = Math.min(remaining, entry.getValue());
+                if (used == 0) break;
+                var source = entry.getKey();
+                source.bag().applyDeltas(Map.of(key, BigInteger.valueOf(-used)));
+                remaining -= used;
+                changed.add(source);
+            }
+        }
+        if (!changed.isEmpty()) {
+            session.menu.broadcastChanges();
+            for (var source : changed) BackpackServer.singleStockChanged(player, source.id(), source.bag(), key);
+            stockChanged(player.serverLevel().getServer(),
+                changed.stream().map(Visible::id).collect(java.util.stream.Collectors.toSet()), Set.of(key));
+        }
     }
 
     private static void fillSlot(ServerPlayer player, Session session, Action action) {
@@ -270,14 +306,14 @@ final class MultiBackpackViews {
             if (session.sources.stream().noneMatch(s -> ids.contains(s.id()))) continue;
             boolean gear = false;
             for (var key : keys) {
-                if (key.individual()) gear = true;
+                if (!CatalogStock.grouped(key)) gear = true;
                 else send(viewer, session, STOCK, key.stack(1), total(session, key).toString(), false);
             }
             if (gear) send(viewer, session, PAGE_CHANGED, ItemStack.EMPTY, "", false);
         }
     }
 
-    private static void page(ServerPlayer player, Session session, int page, int ticket, String query) {
+    private static void page(ServerPlayer player, Session session, int page, int ticket, String query, boolean sort) {
         if (page < 0 || ticket <= 0 || (long) page * 45 >= Integer.MAX_VALUE) return;
         Iterable<Map.Entry<StackKey, BigInteger>> entries = () -> session.sources.stream()
             .flatMap(source -> java.util.stream.StreamSupport.stream(source.bag().independentEntries().spliterator(), false))
@@ -288,9 +324,11 @@ final class MultiBackpackViews {
             send(player, session, PAGE_END, ItemStack.EMPTY, reply + ":-2", false);
             return;
         }
-        var window = IndependentCatalogPager.read(entries, page, query);
+        var ordered = sort ? IndependentSortSnapshot.get(player, session.token, session.sources.stream().map(Visible::bag).toList(), entries) : null;
+        boolean fallback = sort && ordered == null;
+        var window = IndependentCatalogPager.read(ordered == null ? entries : ordered, page, query);
         for (var stack : window.items()) send(player, session, PAGE_ITEM, stack, "1", false);
-        send(player, session, PAGE_END, ItemStack.EMPTY, reply + ":" + window.exactSize(), window.exactSize() < 0);
+        send(player, session, PAGE_END, ItemStack.EMPTY, reply + ":" + window.exactSize() + (fallback ? ":limit" : ""), window.exactSize() < 0);
     }
 
     private static void send(ServerPlayer player, Session session, int kind, ItemStack item, String data, boolean flag) {

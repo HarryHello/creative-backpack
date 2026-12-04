@@ -27,7 +27,11 @@ creative deletion slot. They share the real survival cursor.
   creative shortcuts. Its field matches the search tab, and the scroll bar
   browses server-paged stock without page-number controls. The main Search tab
   can also find authorized stocked variants. Identical instances may share
-  a count on disk, but appear in separate slots and are picked up one at a time.
+  a count on disk, but usually appear in separate slots. A plain book with a
+  single max-level stored enchantment shares its catalog slot with exact copies
+  of that canonical book. Lower levels, multiple enchantments, custom names and
+  other modifications stay in the independent tab and remain searchable.
+  Books still leave the backpack in legal single-book stacks.
 - By default the registry fallback does not list empty operator-only items.
   Operators can enable Controls → Operator Items Tab to see the catalog.
   Already stored operator items remain searchable inventory; withdrawing one
@@ -258,6 +262,29 @@ JEI 19.23.0 or newer in the 1.21.1 series, REI 16.x and EMI 1.1.x use their
 native plug-in discovery. Install the relevant viewer build for your loader;
 no viewer is required to run Creative Backpack. Test one viewer at a time.
 The compatibility paths do not add their own hotkeys.
+
+### Optional inventory and material-list integrations
+
+- **Item Scroller (Fabric 1.21.1):** hold its **Move Stack** modifier (default
+  Shift) and scroll over a catalog item or a supported live slot while the
+  backpack is open. Up sends one stack from the hovered side to the other;
+  down pulls one matching stack from the other side. Its reverse-stack-scroll
+  setting is honored. Plain wheel still browses the catalog. Independent
+  items travel one at a time. The cursor must be empty; the server validates
+  the active bag, destination and stock, and leaves excess in storage.
+- **Sorting:** the independent page's **A–Z** control sorts the view by item
+  type and then name; it does not merge stacks, move items or reorder storage.
+  With Item Scroller's Sort Inventory option enabled, its configured
+  binding (default R) does the same over that page, and continues to sort real slots elsewhere. A view with more
+  than 1,024 distinct variants keeps its original order and reports the limit.
+  Other sorters can opt into the display action via `BackpackPanel.sortIndependent`
+  instead of trying to swap virtual items as though they were vanilla slots.
+- **Litematica (Fabric 1.21.1):** use `/creativebackpack_litematica on` (or
+  `off` / `status`) to include ordinary **personal** backpack stock in material
+  availability. Off by default. Server pack policy must allow direct access.
+  This does not withdraw materials or make placement use them automatically.
+  Tweakeroo's equipment/hand restock, and other sorters' own shortcuts, are
+  not installed by these integrations.
 
 ## Build / verify
 
