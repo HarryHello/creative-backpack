@@ -13,6 +13,7 @@ import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.narration.NarrationElementOutput;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
+import net.minecraft.client.gui.screens.recipebook.RecipeBookComponent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -23,7 +24,7 @@ final class BackpackToggleButton extends AbstractButton {
     private final AbstractContainerScreen<?> screen;
 
     private BackpackToggleButton(AbstractContainerScreen<?> screen) {
-        super(0, 0, 18, 18, Component.translatable("key.creative_backpack.open"));
+        super(0, 0, 20, 18, Component.translatable("key.creative_backpack.open"));
         this.screen = screen;
         visible = false;
         setTooltip(Tooltip.create(getMessage()));
@@ -84,13 +85,18 @@ final class BackpackToggleButton extends AbstractButton {
         defaultButtonNarrationText(output);
     }
 
-    @Override public void renderString(GuiGraphics gui, Font font, int color) {
-        // Keep the native button frame, sound, tooltip, focus and narration, but draw an icon instead of text.
+    @Override protected void renderWidget(GuiGraphics gui, int mouseX, int mouseY, float tick) {
+        boolean highlighted = isHoveredOrFocused();
+        var sprite = RecipeBookComponent.RECIPE_BUTTON_SPRITES.get(active, highlighted);
         gui.pose().pushPose();
         try {
-            gui.pose().translate(getX() + getWidth() / 2f, getY() + getHeight() / 2f, 0);
-            float scale = getWidth() >= 18 ? 0.875f : 0.625f;
-            gui.pose().scale(scale, scale, 1);
+            gui.pose().translate(getX(), getY(), 0);
+            gui.pose().scale(getWidth() / 20f, getHeight() / 18f, 1);
+            gui.blitSprite(sprite, 0, 0, 20, 18);
+            // Replace only the green book inside the vanilla inventory button's beveled frame.
+            gui.fill(2, 2, 18, 16, highlighted ? 0xff8892c9 : 0xffc6c6c6);
+            gui.pose().translate(10f, 9f, 0);
+            gui.pose().scale(0.875f, 0.875f, 1);
             gui.renderItem(ICON, -8, -8);
         } finally {
             gui.pose().popPose();

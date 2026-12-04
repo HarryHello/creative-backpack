@@ -5,7 +5,8 @@ import java.util.List;
 /** Finds space inside the upper-right header, without covering any reserved rectangle. */
 public final class SidebarButtonPlacement {
     private static final int INSET = 4, HEADER_HEIGHT = 26;
-    private static final int[] SIZES = {18, 13};
+    private static final Size[] SIZES = {new Size(20, 18), new Size(14, 13)};
+    private record Size(int width, int height) {}
 
     private SidebarButtonPlacement() {}
 
@@ -27,10 +28,10 @@ public final class SidebarButtonPlacement {
         int right = Math.min(menu.right() - INSET, viewport.right() - INSET);
         int top = Math.max(menu.y() + INSET, viewport.y() + INSET);
         int bottom = Math.min(menu.y() + HEADER_HEIGHT, Math.min(menu.bottom() - INSET, viewport.bottom() - INSET));
-        for (int size : SIZES) {
-            for (int y = top; y <= bottom - size; y++) {
-                candidate: for (int edge = right; edge - size >= left; edge--) {
-                    var slot = new Rect(edge - size, y, size, size);
+        for (var size : SIZES) {
+            for (int y = top; y <= bottom - size.height(); y++) {
+                candidate: for (int edge = right; edge - size.width() >= left; edge--) {
+                    var slot = new Rect(edge - size.width(), y, size.width(), size.height());
                     for (var blocked : reserved) {
                         if (slot.intersects(blocked)) {
                             // Skip positions which still overlap this obstacle as we move left.
