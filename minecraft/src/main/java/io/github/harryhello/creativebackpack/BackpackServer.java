@@ -188,8 +188,7 @@ public final class BackpackServer {
 
     private static boolean canUse(ServerPlayer player, BackpackId id, Predicate<ServerPlayer> guard,
                                   AbstractContainerMenu menu) {
-        if (!player.isAlive() || player.gameMode.getGameModeForPlayer() != GameType.SURVIVAL
-            || player.containerMenu != menu || !ContainerAccess.supports(menu)
+        if (!player.isAlive() || player.containerMenu != menu || !ContainerAccess.supports(menu)
             || !menu.stillValid(player) || !connected.test(player)) return false;
         if (id.kind() == BackpackId.Kind.PERSONAL && !id.uuid().equals(player.getUUID())) return false;
         try {
@@ -242,7 +241,8 @@ public final class BackpackServer {
     record RecipeAccess(BackpackId id, BackpackStorage data) {}
 
     static RecipeAccess recipeAccess(ServerPlayer player, RecipeBookMenu<?, ?> menu) {
-        if (!BackpackPolicy.allowsRecipeBook() || MultiBackpackViews.active(player)) return null;
+        if (player.gameMode.getGameModeForPlayer() != GameType.SURVIVAL
+            || !BackpackPolicy.allowsRecipeBook() || MultiBackpackViews.active(player)) return null;
         var personal = BackpackId.personal(player.getUUID());
         var storage = player.serverLevel().getServer();
         var preferences = BackpackStorage.existing(storage, personal);
@@ -372,7 +372,7 @@ public final class BackpackServer {
             return;
         }
         if (action.kind() == STASH_SLOT) {
-            if (!MultiBackpackViews.active(player)) stashSlot(player, action);
+            if (!player.isSpectator() && !MultiBackpackViews.active(player)) stashSlot(player, action);
             return;
         }
         var session = SESSIONS.get(player);
@@ -394,10 +394,32 @@ public final class BackpackServer {
             sendPage(player, session, action.slot(), action.menuId(), action.query(), action.rightClick());
             return;
         }
+        if (player.isSpectator()) return; // Catalog and pagination only; never mutate a slot or the ledger.
         var menu = session.menu();
         var data = session.data();
         if (action.stack().isEmpty()) return;
         var key = new StackKey(action.stack());
+        if (action.kind() == SCROLL_MATCHING) {
+            if (!BackpackScrollTransfer.allowed(player, menu, action)) return;
+            var slots = BackpackMatchingTransfer.slots(player, menu, action.slot(), key);
+            boolean moved;
+            if (action.rightClick()) {
+                moved = BackpackMatchingTransfer.deposit(slots, key, data);
+            } else {
+                int capacity = BackpackMatchingTransfer.capacity(slots, key);
+                int offered = data.count(key).min(BigInteger.valueOf(capacity)).intValueExact();
+                if (offered == 0) return;
+                data.ledger(key); // Validate storage before inventory mutation.
+                int accepted = BackpackMatchingTransfer.insert(slots, key, offered);
+                moved = accepted > 0;
+                if (moved) data.applyDeltas(Map.of(key, BigInteger.valueOf(-accepted)));
+            }
+            if (moved) {
+                menu.broadcastChanges();
+                notifyStock(player, session.id(), data, key, true, false);
+            }
+            return;
+        }
         if (action.kind() == SCROLL_TRANSFER) {
             if (!BackpackScrollTransfer.allowed(player, menu, action)) return;
             boolean moved = action.rightClick()
@@ -467,7 +489,7 @@ public final class BackpackServer {
 
     private static void compatFetch(ServerPlayer player, Action action) {
         var id = BackpackId.personal(player.getUUID());
-        if (!BackpackPolicy.allowsCompatAutoFetch()
+        if (player.gameMode.getGameModeForPlayer() != GameType.SURVIVAL || !BackpackPolicy.allowsCompatAutoFetch()
             || !canUse(player, id, ignored -> true, player.inventoryMenu)
             || !player.inventoryMenu.getCarried().isEmpty()) return;
         var inventory = player.getInventory();
@@ -505,7 +527,8 @@ public final class BackpackServer {
 
     private static void pickWorld(ServerPlayer player, Action action) {
         var id = BackpackId.personal(player.getUUID());
-        if (action.session() != 0 || !BackpackPolicy.allowsDirectAccess()
+        if (player.gameMode.getGameModeForPlayer() != GameType.SURVIVAL
+            || action.session() != 0 || !BackpackPolicy.allowsDirectAccess()
             || !canUse(player, id, ignored -> true, player.inventoryMenu)) return;
         var key = BackpackGestures.pickWorldKey(player, action.stack());
         if (key == null) return;
@@ -528,7 +551,7 @@ public final class BackpackServer {
         BackpackId id;
         BackpackStorage data;
         if (action.session() != 0) {
-            if (bagSession == null || bagSession.data().deleted() || !bagSession.panel() || bagSession.token() != action.session()
+            if (bagSession == null || bagSession.data().deleted() || bagSession.token() != action.session()
                 || !canUse(player, bagSession.id(), bagSession.guard(), bagSession.menu())) return;
             id = bagSession.id();
             data = bagSession.data();
@@ -540,18 +563,8 @@ public final class BackpackServer {
             if (data == null) return;
         }
 
-        var slot = menu.getSlot(action.slot());
-        var source = slot.getItem();
-        if (source.isEmpty() || source.getCount() != action.stack().getCount()
-            || !ItemStack.isSameItemSameComponents(source, action.stack())
-            || !ContainerAccess.canStash(player, menu, slot)) return;
-        var key = new StackKey(source);
-        var ledger = data.ledger(key);
-        var moved = slot.safeTake(source.getCount(), source.getCount(), player);
-        if (moved.isEmpty()) return;
-        ledger.deposit(new StackKey(moved), BigInteger.valueOf(moved.getCount()));
-        menu.broadcastChanges();
-        notifyStock(player, id, data, key, true, false);
+        var key = BackpackSlotStash.move(player, menu, action, data);
+        if (key != null) notifyStock(player, id, data, key, true, false);
     }
 
     private static void notifyStock(ServerPlayer player, BackpackId id, BackpackStorage data, StackKey key, boolean changed, boolean response) {

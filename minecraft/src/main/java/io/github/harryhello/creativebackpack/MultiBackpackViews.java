@@ -73,6 +73,7 @@ final class MultiBackpackViews {
             if (personal && !id.uuid().equals(player.getUUID())) continue;
             var permission = BackpackServer.viewPermission(player, source);
             if (!permission.visible()) continue;
+            if (player.isSpectator()) permission = BackpackView.Permission.READ_ONLY;
             var bag = personal && createPersonal ? BackpackStorage.get(server, id) : BackpackStorage.existing(server, id);
             if (bag == null) continue;
             var name = source.alias().isEmpty() ? bag.displayName() : source.alias();
@@ -180,9 +181,25 @@ final class MultiBackpackViews {
             }
             case VIEW_LOOKUP -> details(player, session, action.stack());
             case INDIVIDUAL_PAGE -> page(player, session, action.slot(), action.menuId(), action.query(), action.rightClick());
-            case DEPOSIT_CURSOR, DEPOSIT_HOTBAR, PICK_UP -> mutate(player, session, action);
-            case FILL_SLOT -> fillSlot(player, session, action);
-            case SCROLL_TRANSFER -> scrollTransfer(player, session, action);
+            case DEPOSIT_CURSOR, DEPOSIT_HOTBAR, PICK_UP -> {
+                if (!player.isSpectator()) mutate(player, session, action);
+            }
+            case STASH_SLOT -> {
+                if (player.isSpectator()) return true;
+                var destination = depositSource(session);
+                if (destination != null) {
+                    var key = BackpackSlotStash.move(player, session.menu, action, destination.bag());
+                    if (key != null) {
+                        var server = player.serverLevel().getServer();
+                        stockChanged(server, Set.of(destination.id()), Set.of(key));
+                        BackpackServer.singleStockChanged(player, destination.id(), destination.bag(), key);
+                    }
+                }
+            }
+            case FILL_SLOT -> { if (!player.isSpectator()) fillSlot(player, session, action); }
+            case SCROLL_TRANSFER, SCROLL_MATCHING -> {
+                if (!player.isSpectator()) scrollTransfer(player, session, action);
+            }
             default -> {}
         }
         return true;
@@ -206,16 +223,23 @@ final class MultiBackpackViews {
         if (!BackpackScrollTransfer.allowed(player, session.menu, action)) return;
         var key = new StackKey(action.stack());
         var changed = new java.util.LinkedHashSet<Visible>();
+        boolean matching = action.kind() == SCROLL_MATCHING;
+        var slots = matching ? BackpackMatchingTransfer.slots(player, session.menu, action.slot(), key)
+            : java.util.List.<net.minecraft.world.inventory.Slot>of();
         if (action.rightClick()) {
             var dest = depositSource(session);
-            if (dest != null && BackpackScrollTransfer.deposit(player, session.menu, action.slot(), key, dest.bag()))
+            if (dest != null && (matching ? BackpackMatchingTransfer.deposit(slots, key, dest.bag())
+                : BackpackScrollTransfer.deposit(player, session.menu, action.slot(), key, dest.bag())))
                 changed.add(dest);
-        } else if (action.slot() == -1) {
-            var plan = planWithdrawal(session.sources, key, BackpackScrollTransfer.limit(key));
+        } else if (matching || action.slot() == -1) {
+            int capacity = matching ? BackpackMatchingTransfer.capacity(slots, key) : BackpackScrollTransfer.limit(key);
+            if (capacity <= 0) return;
+            var plan = planWithdrawal(session.sources, key, capacity);
             if (plan.isEmpty()) return;
             for (var source : plan.keySet()) source.bag().ledger(key);
             int offered = plan.values().stream().mapToInt(Integer::intValue).sum();
-            int remaining = BackpackScrollTransfer.putInInventory(player, key, offered);
+            int remaining = matching ? BackpackMatchingTransfer.insert(slots, key, offered)
+                : BackpackScrollTransfer.putInInventory(player, key, offered);
             for (var entry : plan.entrySet()) {
                 int used = Math.min(remaining, entry.getValue());
                 if (used == 0) break;

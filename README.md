@@ -49,19 +49,24 @@ in data components are separate records. Back up the world before upgrading.
 
 ## Container sidebar and transfer key
 
-On supported vanilla screens, press **B** or click the chest button to show the
-creative-style catalog in the left recipe-book area. The real container stays
-open on the right and keeps its regular slots and cursor. The recipe-book button
-switches back to recipes; the two sidebars never open together. On narrow screens
-the catalog scales to fit rather than covering slots. In supported containers
-without a recipe book, the catalog uses the same left-side position. The chest
-button uses the recipe book’s in-inventory frame in the menu header. It looks
-for space beside registered widgets, item slots and labels; if there is no safe
-space, use B (or your configured key). Click stock
-to withdraw, or click the catalog while carrying an item to deposit.
+On supported vanilla screens, press **B** or click the chest button. In
+storage screens (chest, barrel, shulker box, hopper, dispenser and dropper),
+the catalog replaces the lower inventory area. The actual container slots
+stay above and the actual hotbar stays below, with creative tabs on the outer
+edges and one shared cursor. The catalog shows fewer rows when vertical space
+is tight. Its inventory tab returns to the regular container screen. Crafting
+and furnace recipe screens keep the left-side catalog and the recipe-book
+switch. The in-menu button avoids registered widgets and slots; B still works
+when there is no room. Click stock to withdraw or click the catalog while
+carrying an item to deposit.
+
+Survival, creative, and adventure can use the backpack normally when allowed
+by server policy. Spectators may browse their authorized stock but cannot
+modify it, take items, or deposit them. Automated placement and restock
+support stays survival-only.
 
 Hover an ordinary inventory/container slot and press **G** (rebindable) to store
-the slot's stack. Existing Shift-click behavior is unchanged. An open panel is the
+the slot's stack, including from a backpack's survival inventory tab or hotbar. Existing Shift-click behavior is unchanged. An open panel is the
 explicit destination; without a panel, the shortcut targets the personal bag
 only if direct access is allowed. The server checks the live menu, slot, contents,
 and access permissions. Armor, craft inputs/results, furnace output, and custom
@@ -269,9 +274,11 @@ The compatibility paths do not add their own hotkeys.
   Shift) and scroll over a catalog item or a supported live slot while the
   backpack is open. Up sends one stack from the hovered side to the other;
   down pulls one matching stack from the other side. Its reverse-stack-scroll
-  setting is honored. Plain wheel still browses the catalog. Independent
-  items travel one at a time. The cursor must be empty; the server validates
-  the active bag, destination and stock, and leaves excess in storage.
+  setting is honored. Its **Move Matching** modifier (default Left Alt)
+  instead transfers all identical stacks that fit, still distinguishing
+  different names and other components. Plain wheel still browses the catalog.
+  The cursor must be empty; the server validates the active bag, destination
+  and stock, and leaves excess in storage.
 - **Sorting:** the independent page's **A–Z** control sorts the view by item
   type and then name; it does not merge stacks, move items or reorder storage.
   With Item Scroller's Sort Inventory option enabled, its configured

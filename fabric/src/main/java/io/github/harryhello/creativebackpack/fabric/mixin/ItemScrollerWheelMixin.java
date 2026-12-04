@@ -20,10 +20,13 @@ abstract class ItemScrollerWheelMixin {
         var screen = game.screen;
         if (screen == null || amount == 0 || !BackpackPanel.hasScrollView(screen)) return;
         try {
+            boolean matching = held("MODIFIER_MOVE_MATCHING");
+            boolean oneStack = held("MODIFIER_MOVE_STACK");
             if (!value(CONFIG + "Configs$Generic", "MOD_MAIN_TOGGLE")
-                || !value(CONFIG + "Configs$Toggles", "SCROLL_STACKS")
-                || !held("MODIFIER_MOVE_STACK")
-                || held("MODIFIER_MOVE_MATCHING") || held("MODIFIER_MOVE_EVERYTHING")
+                || (!matching && !oneStack)
+                || (matching && !value(CONFIG + "Configs$Toggles", "SCROLL_MATCHING"))
+                || (oneStack && !value(CONFIG + "Configs$Toggles", "SCROLL_STACKS"))
+                || held("MODIFIER_MOVE_EVERYTHING")
                 || (boolean) Class.forName("fi.dy.masa.itemscroller.util.InputUtils")
                     .getMethod("isRecipeViewOpen").invoke(null)) return;
             var blacklist = Class.forName(CONFIG + "Configs").getField("GUI_BLACKLIST").get(null);
@@ -31,7 +34,7 @@ abstract class ItemScrollerWheelMixin {
             boolean out = (amount > 0) != value(CONFIG + "Configs$Generic", "REVERSE_SCROLL_DIRECTION_STACKS");
             double x = game.mouseHandler.xpos() * screen.width / game.getWindow().getScreenWidth();
             double y = game.mouseHandler.ypos() * screen.height / game.getWindow().getScreenHeight();
-            if (BackpackPanel.scrollStacks(screen, x, y, out)) cir.setReturnValue(true);
+            if (BackpackPanel.scrollStacks(screen, x, y, out, matching)) cir.setReturnValue(true);
         } catch (ReflectiveOperationException | LinkageError ignored) {
             // Unknown Item Scroller builds keep their normal input handling.
         }

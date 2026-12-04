@@ -23,6 +23,11 @@ public final class BackpackKey {
 
     static boolean connected() { return transport != null; }
 
+    static boolean canTransfer() {
+        var mode = Minecraft.getInstance().gameMode;
+        return mode != null && mode.getPlayerMode() != GameType.SPECTATOR;
+    }
+
     public static void tick(Minecraft game, boolean connected, Consumer<Action> send) {
         transport = connected && game.player != null ? send : null;
         if (transport == null) {
@@ -37,8 +42,7 @@ public final class BackpackKey {
         ClientRecipeMaterials.tick(game);
         while (STASH_KEY.consumeClick()) {}
         while (OPEN_KEY.consumeClick()) {
-            if (transport == null || game.gameMode == null || game.screen != null
-                || game.gameMode.getPlayerMode() != GameType.SURVIVAL) continue;
+            if (transport == null || game.gameMode == null || game.screen != null) continue;
             send.accept(new Action(OPEN, 0, 0, false, ItemStack.EMPTY));
         }
     }
@@ -98,7 +102,6 @@ public final class BackpackKey {
             if (BackpackPanel.accept(stock)) return;
             if (stock.kind() == SHOW || stock.kind() == VIEW_SHOW) {
                 if (transport == null || game.player == null || game.gameMode == null
-                    || game.gameMode.getPlayerMode() != GameType.SURVIVAL
                     || (game.screen != null && !(game.screen instanceof BackpackScreen))) {
                     send(new Action(CLOSE, stock.session(), 0, false, ItemStack.EMPTY));
                     return;

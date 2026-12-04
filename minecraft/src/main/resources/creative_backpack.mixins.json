@@ -23,6 +23,11 @@
     "BackpackSidebarDragMixin",
     "BackpackSidebarMouseMixin",
     "BackpackSidebarKeyboardMixin",
-    "BackpackWorldPickMixin"
+    "BackpackWorldPickMixin",
+    "BackpackChestSlotPosition",
+    "BackpackChestScreenMixin",
+    "BackpackChestLabelsMixin",
+    "BackpackChestHudMixin",
+    "BackpackInventoryModeMixin"
   ]
 }

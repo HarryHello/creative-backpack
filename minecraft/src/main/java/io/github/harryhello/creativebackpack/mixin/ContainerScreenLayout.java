@@ -10,8 +10,11 @@ public interface ContainerScreenLayout {
     @Accessor("leftPos") int creativeBackpack$left();
     @Accessor("leftPos") void creativeBackpack$left(int value);
     @Accessor("topPos") int creativeBackpack$top();
+    @Accessor("topPos") void creativeBackpack$top(int value);
     @Accessor("imageWidth") int creativeBackpack$width();
+    @Accessor("imageWidth") void creativeBackpack$width(int value);
     @Accessor("imageHeight") int creativeBackpack$height();
+    @Accessor("imageHeight") void creativeBackpack$height(int value);
     @Accessor("titleLabelX") int creativeBackpack$titleX();
     @Accessor("titleLabelY") int creativeBackpack$titleY();
     @Accessor("inventoryLabelX") int creativeBackpack$inventoryTitleX();

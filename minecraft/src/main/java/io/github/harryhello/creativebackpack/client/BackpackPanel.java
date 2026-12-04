@@ -2,6 +2,9 @@ package io.github.harryhello.creativebackpack.client;
 
 import io.github.harryhello.creativebackpack.ContainerAccess;
 import io.github.harryhello.creativebackpack.mixin.ContainerScreenLayout;
+import io.github.harryhello.creativebackpack.mixin.BackpackChestSlotPosition;
+import java.util.ArrayList;
+import java.util.List;
 import net.minecraft.Util;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
@@ -9,30 +12,57 @@ import net.minecraft.client.gui.components.AbstractButton;
 import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
+import net.minecraft.client.gui.screens.inventory.ContainerScreen;
+import net.minecraft.client.gui.screens.inventory.DispenserScreen;
+import net.minecraft.client.gui.screens.inventory.HopperScreen;
+import net.minecraft.client.gui.screens.inventory.ShulkerBoxScreen;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.client.gui.screens.recipebook.RecipeBookComponent;
 import net.minecraft.client.gui.screens.recipebook.RecipeUpdateListener;
 import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.level.GameType;
 import org.lwjgl.glfw.GLFW;
 import static io.github.harryhello.creativebackpack.BackpackPackets.*;
 
-/** The creative-style catalog occupies the left recipe-book area of a live vanilla menu. */
+/** Dock the catalog beside recipe-book menus, or into the lower half of a vanilla chest. */
 public final class BackpackPanel {
-    private static final int GAP = 5, MARGIN = 4, TAB_TOP = 28, TAB_BOTTOM = 24;
+    private static final int GAP = 5, MARGIN = 4, TAB_TOP = 28, TAB_BOTTOM = 28;
     private static AbstractContainerScreen<?> host;
     private static BackpackScreen catalog;
     private static long pendingUntil;
     private static float scale = 1;
     private static int x, y;
     private static int capturedButton = -1;
+    private static final ResourceLocation CHEST = ResourceLocation.withDefaultNamespace("textures/gui/container/generic_54.png");
+    private static final ResourceLocation SHULKER = ResourceLocation.withDefaultNamespace("textures/gui/container/shulker_box.png");
+    private static final ResourceLocation HOPPER = ResourceLocation.withDefaultNamespace("textures/gui/container/hopper.png");
+    private static final ResourceLocation DISPENSER = ResourceLocation.withDefaultNamespace("textures/gui/container/dispenser.png");
+    private static ChestState chest;
+
+    private record SlotPosition(Slot slot, int x, int y) {
+        void move(int x, int y) {
+            var position = (BackpackChestSlotPosition) slot;
+            position.creativeBackpack$slotX(x);
+            position.creativeBackpack$slotY(y);
+        }
+        void restore() { move(x, y); }
+    }
+
+    private record ChestState(AbstractContainerScreen<?> screen, int width, int height,
+                              List<SlotPosition> playerSlots, int upper) {
+        void restore() {
+            var layout = (ContainerScreenLayout) screen;
+            layout.creativeBackpack$width(width);
+            layout.creativeBackpack$height(height);
+            for (var slot : playerSlots) slot.restore();
+        }
+    }
 
     private BackpackPanel() {}
 
     public static boolean supports(Screen screen) {
         var game = Minecraft.getInstance();
         return BackpackKey.connected() && game.player != null && game.gameMode != null
-            && game.gameMode.getPlayerMode() == GameType.SURVIVAL
             && !(screen instanceof BackpackScreen)
             && screen instanceof AbstractContainerScreen<?> s && s.getMenu() == game.player.containerMenu
             && ContainerAccess.supports(s.getMenu());
@@ -70,6 +100,7 @@ public final class BackpackPanel {
     private static void close() {
         var prior = catalog;
         var oldHost = host;
+        restoreChest();
         catalog = null;
         host = null;
         pendingUntil = 0;
@@ -77,8 +108,10 @@ public final class BackpackPanel {
             BackpackKey.send(new Action(CLOSE, prior.session(), 0, false, ItemStack.EMPTY));
             prior.disposePanel();
             var layout = (ContainerScreenLayout) oldHost;
-            if (Minecraft.getInstance().screen == oldHost)
+            if (Minecraft.getInstance().screen == oldHost) {
                 moveHost(oldHost, (oldHost.width - layout.creativeBackpack$width()) / 2);
+                moveTop(oldHost, (oldHost.height - layout.creativeBackpack$height()) / 2);
+            }
         }
     }
 
@@ -120,6 +153,111 @@ public final class BackpackPanel {
         layout.creativeBackpack$left(next);
     }
 
+    private static void moveTop(AbstractContainerScreen<?> screen, int next) {
+        var layout = (ContainerScreenLayout) screen;
+        int previous = layout.creativeBackpack$top();
+        if (next == previous) return;
+        for (var child : screen.children()) {
+            if (child instanceof AbstractWidget widget && widget.getY() >= previous
+                && widget.getY() < previous + layout.creativeBackpack$height())
+                widget.setY(widget.getY() + next - previous);
+        }
+        layout.creativeBackpack$top(next);
+    }
+
+    private static void restoreChest() {
+        if (chest == null) return;
+        chest.restore();
+        chest = null;
+    }
+
+    public static boolean combinedChest(Screen screen) { return open(screen) && chest != null && chest.screen() == screen; }
+
+    private static ResourceLocation storageTexture(AbstractContainerScreen<?> screen) {
+        Class<?> type = screen.getClass();
+        if (type == ContainerScreen.class) return CHEST;
+        if (type == ShulkerBoxScreen.class) return SHULKER;
+        if (type == HopperScreen.class) return HOPPER;
+        if (type == DispenserScreen.class) return DISPENSER;
+        return null;
+    }
+
+    private static int storageUpper(AbstractContainerScreen<?> screen) {
+        if (screen instanceof ContainerScreen container) return 17 + container.getMenu().getRowCount() * 18;
+        var inventory = Minecraft.getInstance().player.getInventory();
+        return screen.getMenu().slots.stream().filter(slot -> slot.container != inventory)
+            .mapToInt(slot -> slot.y + 17).max().orElse(17);
+    }
+
+    private static boolean prepareChest(Screen screen) {
+        var layout = (ContainerScreenLayout) host;
+        int upper = chest == null ? storageUpper(host) : chest.upper();
+        var geometry = io.github.harryhello.creativebackpack.core.ChestBackpackLayout.fit(screen.width, screen.height, upper);
+        if (geometry == null) return false;
+        if (chest == null) {
+            var slots = new ArrayList<SlotPosition>();
+            var inventory = Minecraft.getInstance().player.getInventory();
+            for (var slot : host.getMenu().slots) {
+                if (slot.container == inventory && slot.getContainerSlot() >= 0 && slot.getContainerSlot() < 36)
+                    slots.add(new SlotPosition(slot, slot.x, slot.y));
+            }
+            if (slots.size() != 36) return false;
+            chest = new ChestState(host, layout.creativeBackpack$width(), layout.creativeBackpack$height(), slots, upper);
+        }
+        catalog.chestLayout(upper, geometry.rows(), geometry.tabHeight());
+        scale = 1;
+        moveHost(host, geometry.left());
+        moveTop(host, geometry.top());
+        layout.creativeBackpack$width(BackpackScreen.WIDTH);
+        layout.creativeBackpack$height(upper + catalog.catalogHeight());
+        x = geometry.left();
+        y = geometry.top() + upper;
+        for (var slot : chest.playerSlots()) {
+            int index = slot.slot().getContainerSlot();
+            if (index < 9) slot.move(9 + 18 * index, upper + catalog.hotbarY());
+            else slot.move(slot.x(), -10000);
+        }
+        return true;
+    }
+
+    // ChestScreen computes a fresh center in vanilla renderBg, ignoring its live left/top.
+    public static boolean renderChestBackground(AbstractContainerScreen<?> screen, GuiGraphics gui, float tick, int mx, int my) {
+        if (!open(screen)) return false;
+        var texture = storageTexture(screen);
+        if (texture == null) return false;
+        var layout = (ContainerScreenLayout) screen;
+        int left = layout.creativeBackpack$left(), top = layout.creativeBackpack$top();
+        int upper = chest == null ? storageUpper(screen) : chest.upper();
+        if (combinedChest(screen)) {
+            int right = left + BackpackScreen.WIDTH;
+            gui.blit(texture, left, top, 0, 0, 172, upper);
+            gui.fill(left + 172, top, right - 4, top + upper + 3, 0xffc6c6c6);
+            gui.blit(texture, right - 4, top, 172, 0, 4, upper);
+            gui.fill(left, top + upper, right, top + upper + 3, 0xffc6c6c6);
+            gui.fill(left, top + upper, left + 1, top + upper + 3, 0xffffffff);
+            gui.fill(right - 1, top + upper, right, top + upper + 3, 0xff000000);
+            gui.pose().pushPose();
+            try {
+                gui.pose().translate(x, y, 0);
+                catalog.renderChestCatalogBackground(gui, tick, mx - x, my - y);
+            } finally {
+                gui.pose().popPose();
+            }
+        } else if (texture == CHEST) {
+            gui.blit(texture, left, top, 0, 0, 176, upper);
+            gui.blit(texture, left, top + upper, 0, 126, 176, 96);
+        } else gui.blit(texture, left, top, 0, 0, layout.creativeBackpack$width(), layout.creativeBackpack$height());
+        return true;
+    }
+
+    public static boolean renderChestLabels(AbstractContainerScreen<?> screen, GuiGraphics gui) {
+        if (!combinedChest(screen)) return false;
+        var layout = (ContainerScreenLayout) screen;
+        gui.drawString(Minecraft.getInstance().font, screen.getTitle(),
+            layout.creativeBackpack$titleX(), layout.creativeBackpack$titleY(), 0x404040, false);
+        return true;
+    }
+
     public static void prepareWithButton(Screen screen) {
         prepare(screen);
         if (screen instanceof AbstractContainerScreen<?> container)
@@ -133,6 +271,12 @@ public final class BackpackPanel {
         if (recipe != null && recipe.isVisible()) {
             recipe.toggleVisibility(); // closes this sidebar first, so only one ever stays open
             return;
+        }
+        if (storageTexture(host) != null && prepareChest(screen)) return;
+        if (chest != null) {
+            restoreChest();
+            catalog.chestLayout(0, 5, 28);
+            moveTop(host, (screen.height - ((ContainerScreenLayout) host).creativeBackpack$height()) / 2);
         }
         var layout = (ContainerScreenLayout) host;
         int menuWidth = layout.creativeBackpack$width();
@@ -207,24 +351,22 @@ public final class BackpackPanel {
             toggle(screen);
             return true;
         }
-        if (!BackpackKey.STASH_KEY.matches(key, scan) || hovered == null) return false;
+        if (!BackpackKey.STASH_KEY.matches(key, scan) || !BackpackKey.canTransfer()) return false;
         var game = Minecraft.getInstance();
         var menu = ((AbstractContainerScreen<?>) screen).getMenu();
-        if (!ContainerAccess.canStash(game.player, menu, hovered)) return false;
-        var stack = hovered.getItem();
-        if (stack.isEmpty() || !menu.getCarried().isEmpty()) return false;
         double mx = game.mouseHandler.xpos() * screen.width / game.getWindow().getScreenWidth();
         double my = game.mouseHandler.ypos() * screen.height / game.getWindow().getScreenHeight();
-        if (open(screen) && covers(mx, my)) return true;
-        BackpackKey.send(new Action(STASH_SLOT, open(screen) ? catalog.session() : 0, menu.containerId,
-            hovered.index, false, stack.copy()));
-        return true;
+        if (open(screen) && covers(mx, my)) {
+            catalog.stashAt(localX(mx), localY(my));
+            return true;
+        }
+        return BackpackScreen.stashSlot(menu, hovered, open(screen) ? catalog.session() : 0);
     }
 
     public static boolean mouse(Screen screen, double mx, double my, int button) {
         if (!supports(screen)) return false;
         if (!open(screen)) return false;
-        if (ClientBackpackGestures.isPickButton(button)) {
+        if (BackpackKey.canTransfer() && ClientBackpackGestures.isPickButton(button)) {
             ItemStack hint = covers(mx, my) ? catalog.middleSource(localX(mx), localY(my)) : ItemStack.EMPTY;
             if (ClientBackpackGestures.begin(screen, catalog.session(), host.getMenu(), button, hint, hostSlot(mx, my)))
                 return true;
@@ -236,6 +378,7 @@ public final class BackpackPanel {
         capturedButton = button;
         screen.setFocused(null);
         catalog.mouseClicked(localX(mx), localY(my), button);
+        if (catalog.isChestInventoryTab()) close();
         return true;
     }
 
@@ -263,14 +406,19 @@ public final class BackpackPanel {
     }
 
     public static boolean hasScrollView(Screen screen) {
-        return BackpackKey.connected() && (screen instanceof BackpackScreen || open(screen) && supports(screen));
+        return BackpackKey.connected() && BackpackKey.canTransfer()
+            && (screen instanceof BackpackScreen || open(screen) && supports(screen));
     }
 
     public static boolean scrollStacks(Screen screen, double mx, double my, boolean out) {
+        return scrollStacks(screen, mx, my, out, false);
+    }
+
+    public static boolean scrollStacks(Screen screen, double mx, double my, boolean out, boolean matching) {
         if (!hasScrollView(screen)) return false;
-        if (screen instanceof BackpackScreen book) return book.scrollStacks(mx, my, out);
-        if (covers(mx, my)) return catalog.scrollStacks(localX(mx), localY(my), out);
-        return catalog.scrollRealSlot(hostSlot(mx, my), out);
+        if (screen instanceof BackpackScreen book) return book.scrollStacks(mx, my, out, matching);
+        if (covers(mx, my)) return catalog.scrollStacks(localX(mx), localY(my), out, matching);
+        return catalog.scrollRealSlot(hostSlot(mx, my), out, matching);
     }
 
     public static boolean scroll(Screen screen, double mx, double my, double dx, double dy) {
@@ -284,6 +432,10 @@ public final class BackpackPanel {
     private static double localX(double mx) { return (mx - x) / scale; }
     private static double localY(double my) { return (my - y) / scale; }
     private static boolean covers(double mx, double my) {
+        if (chest != null) {
+            double lx = localX(mx), ly = localY(my);
+            return catalog.chestTabHit(lx, ly) || in(lx, ly, 0, 0, BackpackScreen.WIDTH, catalog.hotbarY() - 1);
+        }
         return in(localX(mx), localY(my), 0, -TAB_TOP,
             BackpackScreen.WIDTH, BackpackScreen.HEIGHT + TAB_TOP + TAB_BOTTOM);
     }

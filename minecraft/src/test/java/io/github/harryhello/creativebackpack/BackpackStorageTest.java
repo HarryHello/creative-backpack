@@ -33,6 +33,7 @@ public final class BackpackStorageTest {
             verifyPagedSql(directory, registries);
             verifyTransfers();
             BackpackGesturesTest.verify();
+            BackpackMatchingTransferTest.verify();
             verifyMultiSource(registries);
         } finally {
             try (var paths = Files.walk(directory)) {

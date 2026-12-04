@@ -8,3 +8,4 @@ javac --release 21 -Xlint:all -Werror -d "$out" "${sources[@]}"
 java -cp "$out" io.github.harryhello.creativebackpack.core.BackpackInventoryTest
 java -cp "$out" io.github.harryhello.creativebackpack.core.SidebarButtonPlacementTest
 java -cp "$out" io.github.harryhello.creativebackpack.core.CatalogPageCacheTest
+java -cp "$out" io.github.harryhello.creativebackpack.core.ChestBackpackLayoutTest
