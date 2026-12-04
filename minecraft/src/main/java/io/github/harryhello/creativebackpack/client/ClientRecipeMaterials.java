@@ -27,7 +27,7 @@ public final class ClientRecipeMaterials {
         if (BackpackKey.connected() && game.player != null && !(game.screen instanceof BackpackScreen)
             && game.screen instanceof RecipeUpdateListener listener && listener.getRecipeBookComponent().isVisible()
             && game.player.containerMenu instanceof RecipeBookMenu<?, ?> candidate
-            && BackpackRecipes.hasEmptyInputs(candidate)) {
+            && BackpackRecipes.supports(candidate)) {
             current = candidate;
         }
         if (current != menu || game.screen != screen) {
@@ -48,7 +48,7 @@ public final class ClientRecipeMaterials {
     public static long revision() { return revision; }
 
     public static void include(RecipeBookMenu<?, ?> bookMenu, StackedContents contents) {
-        if (menu != bookMenu || !BackpackRecipes.hasEmptyInputs(bookMenu)) return;
+        if (menu != bookMenu || !BackpackRecipes.supports(bookMenu)) return;
         known.forEach((id, count) -> {
             int key = id;
             contents.contents.put(key, contents.contents.get(key) + count);

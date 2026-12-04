@@ -41,6 +41,7 @@ public final class BackpackPanel {
     private static boolean open(Screen screen) { return catalog != null && host == screen; }
 
     static void tick(Screen screen) {
+        ClientBackpackGestures.tick(screen);
         if (screen == null) capturedButton = -1;
         if (host != null && (host != screen || !supports(screen))) close();
         if (catalog != null) catalog.tickPanel();
@@ -217,6 +218,11 @@ public final class BackpackPanel {
     public static boolean mouse(Screen screen, double mx, double my, int button) {
         if (!supports(screen)) return false;
         if (!open(screen)) return false;
+        if (ClientBackpackGestures.isPickButton(button)) {
+            ItemStack hint = covers(mx, my) ? catalog.middleSource(localX(mx), localY(my)) : ItemStack.EMPTY;
+            if (ClientBackpackGestures.begin(screen, catalog.session(), host.getMenu(), button, hint, hostSlot(mx, my)))
+                return true;
+        }
         if (!covers(mx, my)) {
             catalog.blurSearch();
             return false;
@@ -228,6 +234,7 @@ public final class BackpackPanel {
     }
 
     public static boolean release(Screen screen, int button) {
+        if (ClientBackpackGestures.release(screen, button)) return true;
         if (button != capturedButton) return false;
         capturedButton = -1;
         if (open(screen)) catalog.mouseReleased(0, 0, button);
@@ -235,9 +242,18 @@ public final class BackpackPanel {
     }
 
     public static boolean drag(Screen screen, double mx, double my, int button, double dx, double dy) {
-        if (!open(screen) || capturedButton != button) return false;
+        if (!open(screen)) return false;
+        if (ClientBackpackGestures.drag(screen, catalog.session(), button, hostSlot(mx, my))) return true;
+        if (capturedButton != button) return false;
         catalog.mouseDragged(localX(mx), localY(my), button, dx / scale, dy / scale);
         return true;
+    }
+
+    private static Slot hostSlot(double mx, double my) {
+        if (covers(mx, my)) return catalog.middleTarget(localX(mx), localY(my));
+        var layout = (ContainerScreenLayout) host;
+        return ClientBackpackGestures.slotAt(host.getMenu(),
+            mx - layout.creativeBackpack$left(), my - layout.creativeBackpack$top());
     }
 
     public static boolean scroll(Screen screen, double mx, double my, double dx, double dy) {

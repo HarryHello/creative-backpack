@@ -11,6 +11,7 @@ import net.minecraft.Util;
 import org.lwjgl.glfw.GLFW;
 import io.github.harryhello.creativebackpack.StackKey;
 import io.github.harryhello.creativebackpack.core.StockCountLabel;
+import io.github.harryhello.creativebackpack.core.CatalogPageCache;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.inventory.InventoryScreen;
@@ -22,6 +23,7 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.inventory.ClickType;
 import net.minecraft.world.inventory.InventoryMenu;
+import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.CreativeModeTab;
 import net.minecraft.world.item.CreativeModeTab.Type;
 import net.minecraft.world.item.CreativeModeTabs;
@@ -52,9 +54,13 @@ public final class BackpackScreen extends InventoryScreen {
     private List<StackKey> items = List.of();
     private CreativeModeTab current;
     private EditBox search;
-    private int page, row, stashPage;
-    private boolean stashMore, stashQueryDirty;
-    private final List<StackKey> stashItems = new ArrayList<>();
+    private int page, row;
+    private boolean showOperatorCatalog;
+    private final CatalogPageCache<StackKey> stash = new CatalogPageCache<>();
+    private final List<StackKey> stashReply = new ArrayList<>();
+    private int nextPageTicket, pendingPageTicket, pendingPage, receivingTicket;
+    private long pageDeadline, queryAfter;
+    private String lastSearchText, lastWireQuery;
     private boolean catalogDirty, scrolling, navigationClick;
     private long stockReplyDeadline, viewerTransitionUntil;
 
@@ -82,13 +88,15 @@ public final class BackpackScreen extends InventoryScreen {
             viewPoll = 0;
             send.accept(new Action(VIEW_POLL, session, 0, false, ItemStack.EMPTY));
         }
-        if (individual() && stashQueryDirty && !waitingForStock()) askStashPage(0);
+        if (search != null && viewPoll == 0) refreshOperatorCatalog();
+        requestVisiblePages();
     }
 
     @Override protected void init() {
         if (!embedded()) super.init();
         if (minecraft.player == null || minecraft.level == null || minecraft.screen != (embedded() ? host : this)) return;
-        CreativeModeTabs.tryRebuildTabContents(minecraft.level.enabledFeatures(), false, minecraft.level.registryAccess());
+        showOperatorCatalog = OperatorCatalogVisibility.showOperatorCatalog(minecraft);
+        CreativeModeTabs.tryRebuildTabContents(minecraft.level.enabledFeatures(), showOperatorCatalog, minecraft.level.registryAccess());
         groups = CreativeModeTabs.tabs();
         arrangeTabs();
         if (current == null || !groups.contains(current)) current = CreativeModeTabs.getDefaultTab();
@@ -101,8 +109,8 @@ public final class BackpackScreen extends InventoryScreen {
         search.setFocused(isSearch() || individual());
         search.setValue(previous);
         search.setResponder(ignored -> {
-            if (individual()) stashQueryDirty = true;
-            else rebuild(true);
+            resetStash(true);
+            rebuild(true);
         });
         rebuild(false);
     }
@@ -180,6 +188,21 @@ public final class BackpackScreen extends InventoryScreen {
     private boolean individual() { return current != null && current.getType() == Type.HOTBAR; }
     private boolean survival() { return current != null && current.getType() == Type.INVENTORY; }
     private boolean isSearch() { return current != null && current.getType() == Type.SEARCH; }
+    private boolean showsQuery() { return isSearch() || individual(); }
+    private boolean canScroll() { return individual() || current.canScroll(); }
+
+    private void refreshOperatorCatalog() {
+        boolean visible = OperatorCatalogVisibility.showOperatorCatalog(minecraft);
+        if (showOperatorCatalog == visible) return;
+        showOperatorCatalog = visible;
+        CreativeModeTabs.tryRebuildTabContents(minecraft.level.enabledFeatures(), visible, minecraft.level.registryAccess());
+        groups = CreativeModeTabs.tabs();
+        arrangeTabs();
+        if (!groups.contains(current)) select(CreativeModeTabs.getDefaultTab());
+        page = pageOf(current);
+        rebuild(false);
+    }
+
     private int panelX() { return embedded() ? 0 : survival() ? leftPos : (width - WIDTH) / 2; }
     private int panelY() { return embedded() ? 0 : survival() ? topPos : (height - HEIGHT) / 2; }
     private int panelWidth() { return survival() ? imageWidth : WIDTH; }
@@ -196,14 +219,64 @@ public final class BackpackScreen extends InventoryScreen {
         search.setFocused(isSearch() || individual());
         search.setValue("");
         rebuild(true);
-        if (individual()) askStashPage(0);
+        resetStash(true);
     }
 
-    private void askStashPage(int target) {
-        stashPage = target;
-        stashQueryDirty = false;
-        stockReplyDeadline = Util.getMillis() + 3000;
-        send.accept(new Action(INDIVIDUAL_PAGE, session, -1, target, false, ItemStack.EMPTY, search.getValue()));
+    private void resetStash(boolean queryChanged) {
+        if (queryChanged) {
+            stash.clear();
+            queryAfter = Util.getMillis() + 120;
+        } else stash.invalidate();
+        pendingPageTicket = receivingTicket = 0;
+        stashReply.clear();
+    }
+
+    private void requestVisiblePages() {
+        if (search == null || !showsQuery() || waitingForStock()) return;
+        long now = Util.getMillis();
+        if (now < queryAfter || (pendingPageTicket != 0 && now < pageDeadline)) return;
+        pendingPageTicket = receivingTicket = 0;
+        int first = row * COLS - items.size(), last = first + COLS * ROWS - 1;
+        if ((last < 0 || stash.size() == 0) && stash.wants(0)) {
+            askStashPage(0, now);
+        } else if (last >= 0) {
+            int a = Math.max(0, first) / CatalogPageCache.PAGE_SIZE;
+            int b = last / CatalogPageCache.PAGE_SIZE;
+            for (int target : new int[] {a, b, b + 1, a - 1, b + 2}) {
+                if (stash.wants(target)) {
+                    askStashPage(target, now);
+                    break;
+                }
+            }
+        }
+    }
+
+    private void askStashPage(int target, long now) {
+        if (nextPageTicket == Integer.MAX_VALUE) nextPageTicket = 0;
+        pendingPageTicket = ++nextPageTicket;
+        pendingPage = target;
+        pageDeadline = now + 3000;
+        queryAfter = now + 55;
+        send.accept(new Action(INDIVIDUAL_PAGE, session, pendingPageTicket, target, false, ItemStack.EMPTY, wireQuery()));
+    }
+
+    /** Dedicated servers don't know the client's language; include matching registry aliases when they fit. */
+    private String wireQuery() {
+        String raw = search.getValue().strip().toLowerCase(Locale.ROOT);
+        if (raw.equals(lastSearchText)) return lastWireQuery;
+        lastSearchText = raw;
+        var query = new StringBuilder(raw);
+        if (!raw.isEmpty() && !raw.startsWith("#")) {
+            int aliases = 0;
+            for (var item : BuiltInRegistries.ITEM) {
+                if (!item.getDefaultInstance().getHoverName().getString().toLowerCase(Locale.ROOT).contains(raw)) continue;
+                var id = BuiltInRegistries.ITEM.getKey(item).toString();
+                if (id.contains(raw) || query.length() + id.length() + 1 > MAX_QUERY_CHARS) continue;
+                query.append('\n').append(id);
+                if (++aliases == 64) break;
+            }
+        }
+        return lastWireQuery = query.toString();
     }
 
     public void accept(Stock message) {
@@ -211,7 +284,7 @@ public final class BackpackScreen extends InventoryScreen {
             case VIEW_RESET -> {
                 sources.clear();
                 counts.clear();
-                stashItems.clear();
+                resetStash(false);
                 destination = -1;
                 catalogDirty = true;
                 detailKey = null;
@@ -248,21 +321,35 @@ public final class BackpackScreen extends InventoryScreen {
                 return;
             }
             case VIEW_ACK -> { stockReplyDeadline = 0; return; }
-            case PAGE_START -> { stashItems.clear(); return; }
-            case PAGE_ITEM -> { stashItems.add(new StackKey(message.stack())); return; }
+            case PAGE_START -> {
+                receivingTicket = pendingPageTicket != 0 && message.count().equals(Integer.toString(pendingPageTicket))
+                    ? pendingPageTicket : 0;
+                stashReply.clear();
+                return;
+            }
+            case PAGE_ITEM -> {
+                if (receivingTicket != 0 && stashReply.size() < CatalogPageCache.PAGE_SIZE)
+                    stashReply.add(new StackKey(message.stack()));
+                return;
+            }
             case PAGE_END -> {
-                stashMore = message.response();
-                stockReplyDeadline = 0;
-                if (individual()) {
-                    if (stashItems.isEmpty() && stashPage > 0 && !stashQueryDirty) askStashPage(stashPage - 1);
-                    else rebuild(false);
+                String prefix = Integer.toString(receivingTicket) + ":";
+                if (receivingTicket != 0 && message.count().startsWith(prefix)) {
+                    int exact = Integer.parseInt(message.count().substring(prefix.length()));
+                    if (exact == -2) queryAfter = Util.getMillis() + 75; // server rate-limit retry
+                    else {
+                        stash.put(pendingPage, stashReply, exact);
+                        row = Math.min(row, maxRow());
+                    }
+                    receivingTicket = pendingPageTicket = 0;
+                    stashReply.clear();
                 }
                 return;
             }
             case PAGE_CHANGED -> {
                 if (multi) detailKey = null;
                 if (message.response()) stockReplyDeadline = 0;
-                if (individual()) askStashPage(stashPage);
+                resetStash(false);
                 return;
             }
             case STOCK -> {}
@@ -283,10 +370,8 @@ public final class BackpackScreen extends InventoryScreen {
 
     private void rebuild(boolean resetScroll) {
         catalogDirty = false;
-        if (survival()) {
+        if (survival() || individual()) {
             items = List.of();
-        } else if (individual()) {
-            items = List.copyOf(stashItems);
         } else {
             var index = new LinkedHashMap<StackKey, Boolean>();
             if (isSearch()) {
@@ -309,16 +394,22 @@ public final class BackpackScreen extends InventoryScreen {
         row = resetScroll ? 0 : Math.min(row, maxRow());
     }
 
-    private static void add(Map<StackKey, Boolean> index, ItemStack stack, String query) {
+    private void add(Map<StackKey, Boolean> index, ItemStack stack, String query) {
         if (stack.isEmpty()) return;
+        var key = new StackKey(stack);
+        if (!counts.containsKey(key) && !OperatorCatalogVisibility.allowDefault(minecraft, stack)) return;
         String id = BuiltInRegistries.ITEM.getKey(stack.getItem()).toString();
         boolean matches = query.startsWith("#")
             ? stack.getTags().anyMatch(tag -> tag.location().toString().contains(query.substring(1).trim()))
             : query.isEmpty() || id.contains(query) || stack.getHoverName().getString().toLowerCase(Locale.ROOT).contains(query);
-        if (matches) index.putIfAbsent(new StackKey(stack), true);
+        if (matches) index.putIfAbsent(key, true);
     }
 
-    private int maxRow() { return Math.max(0, (items.size() + COLS - 1) / COLS - ROWS); }
+    private int maxRow() {
+        long total = items.size() + (showsQuery() ? (long) stash.size() : 0L);
+        return (int) Math.min((Integer.MAX_VALUE - COLS * ROWS) / COLS,
+            Math.max(0L, (total + COLS - 1) / COLS - ROWS));
+    }
 
     private static boolean in(double mx, double my, int x, int y, int w, int h) {
         return mx >= x && mx < x + w && my >= y && my < y + h;
@@ -355,10 +446,14 @@ public final class BackpackScreen extends InventoryScreen {
             if (tabs[i] != null && tabs[i] != current) drawTab(gui, i, tabs[i], false);
         if (survival()) super.renderBg(gui, tick, mx, my);
         else {
-            gui.blit(current.getBackgroundTexture(), panelX(), panelY(), 0, 0, WIDTH, HEIGHT);
-            if (current.showTitle() && !multi)
-                gui.drawString(font, tabTitle(current), panelX() + 8, panelY() + 6, 0x404040, false);
-            if (current.canScroll() && !individual())
+            gui.blit((individual() ? CreativeModeTabs.searchTab() : current).getBackgroundTexture(), panelX(), panelY(), 0, 0, WIDTH, HEIGHT);
+            if ((current.showTitle() || individual()) && !multi) {
+                var title = tabTitle(current);
+                if (showsQuery()) gui.drawString(font, font.plainSubstrByWidth(title.getString(), 72),
+                    panelX() + 8, panelY() + 6, 0x404040, false);
+                else gui.drawString(font, title, panelX() + 8, panelY() + 6, 0x404040, false);
+            }
+            if (canScroll())
                 gui.blitSprite(sprite(maxRow() == 0 ? "scroller_disabled" : "scroller"),
                     panelX() + TRACK_X, panelY() + GRID_Y + (maxRow() == 0 ? 0 : Math.round(SCROLL_TRAVEL * row / (float) maxRow())), 12, 15);
         }
@@ -375,12 +470,7 @@ public final class BackpackScreen extends InventoryScreen {
         if (catalogDirty) rebuild(false);
         if (embedded()) renderBg(gui, tick, mx, my);
         else renderBackground(gui, mx, my, tick);
-        if (individual()) {
-            search.setX(panelX() + 66);
-            search.setWidth(63);
-            gui.fill(panelX() + 64, panelY() + 4, panelX() + 130, panelY() + 15, 0xff565656);
-            search.render(gui, mx, my, tick);
-        } else if (isSearch()) {
+        if (showsQuery()) {
             search.setX(panelX() + 82);
             search.setWidth(80);
             search.render(gui, mx, my, tick);
@@ -394,11 +484,7 @@ public final class BackpackScreen extends InventoryScreen {
             gui.drawString(font, font.plainSubstrByWidth(label.getString(), 45), left + 9, top + 6, 0x404040, false);
             gui.drawString(font, ">", left + 54, top + 6, 0x404040, false);
         }
-        if (individual()) {
-            gui.drawString(font, "<", left + 136, top + 6, stashPage > 0 ? 0xff303030 : 0xff888888, false);
-            gui.drawString(font, Long.toString((long) stashPage + 1), left + 148, top + 6, 0xff303030, false);
-            gui.drawString(font, ">", left + 178, top + 6, stashMore ? 0xff303030 : 0xff888888, false);
-        } else renderFadedCatalogItems(gui, left, top);
+        if (!individual()) renderFadedCatalogItems(gui, left, top);
         ItemStack hovered = ItemStack.EMPTY;
         BigInteger hoveredCount = null;
         StackKey hoveredStock = null;
@@ -408,8 +494,9 @@ public final class BackpackScreen extends InventoryScreen {
             boolean hit = in(mx, my, x - 1, y - 1, SLOT, SLOT);
             if (key != null) {
                 var stack = key.stack(1);
-                BigInteger count = individual() ? BigInteger.ONE : counts.getOrDefault(key, BigInteger.ZERO);
-                if (individual()) {
+                boolean independent = independentCell(i);
+                BigInteger count = independent ? BigInteger.ONE : counts.getOrDefault(key, BigInteger.ZERO);
+                if (independent) {
                     gui.renderItem(stack, x, y);
                     gui.renderItemDecorations(font, stack, x, y);
                 } else if (count.signum() > 0) {
@@ -423,7 +510,7 @@ public final class BackpackScreen extends InventoryScreen {
                     gui.drawString(font, number, -labelWidth, -font.lineHeight, 0xffffffff);
                     gui.pose().popPose();
                 }
-                if (hit) { hovered = stack; hoveredCount = individual() ? null : count; hoveredStock = key; }
+                if (hit) { hovered = stack; hoveredCount = independent ? null : count; hoveredStock = key; }
             }
             if (hit) renderSlotHighlight(gui, x, y, 0);
         }
@@ -494,11 +581,11 @@ public final class BackpackScreen extends InventoryScreen {
         int x = left + GRID_X, y = top + GRID_Y;
         for (int i = 0; i < COLS * ROWS; i++) {
             var entry = catalogEntry(i);
-            if (entry == null || counts.containsKey(entry)) continue;
+            if (entry == null || independentCell(i) || counts.containsKey(entry)) continue;
             fadedItems.render(gui, x - 3, y - 3, COLS * SLOT + 6, ROWS * SLOT + 6, () -> {
                 for (int cell = 0; cell < COLS * ROWS; cell++) {
                     var key = catalogEntry(cell);
-                    if (key != null && !counts.containsKey(key)) {
+                    if (key != null && !independentCell(cell) && !counts.containsKey(key)) {
                         gui.renderItem(key.stack(1), x + cell % COLS * SLOT, y + cell / COLS * SLOT);
                     }
                 }
@@ -540,7 +627,12 @@ public final class BackpackScreen extends InventoryScreen {
 
     private StackKey catalogEntry(int cell) {
         int index = row * COLS + cell;
-        return index >= items.size() ? null : items.get(index);
+        if (index < items.size()) return items.get(index);
+        return showsQuery() ? stash.get(index - items.size()) : null;
+    }
+
+    private boolean independentCell(int cell) {
+        return showsQuery() && row * COLS + cell >= items.size();
     }
 
     private boolean waitingForStock() { return Util.getMillis() < stockReplyDeadline; }
@@ -554,21 +646,41 @@ public final class BackpackScreen extends InventoryScreen {
     @Override public boolean mouseScrolled(double mx, double my, double horizontal, double vertical) {
         if (survival()) return super.mouseScrolled(mx, my, horizontal, vertical);
         if (in(mx, my, panelX(), panelY(), WIDTH, HEIGHT) && vertical != 0) {
-            if (individual()) {
-                if (!waitingForStock()) {
-                    if (vertical > 0 && stashPage > 0) askStashPage(stashPage - 1);
-                    if (vertical < 0 && stashMore && stashPage < Integer.MAX_VALUE) askStashPage(stashPage + 1);
-                }
-                return true;
-            }
             row = Math.clamp(row + (vertical > 0 ? -1 : 1), 0, maxRow());
             return true;
         }
         return false;
     }
 
+    ItemStack middleSource(double mx, double my) {
+        if (search == null || survival()) return ItemStack.EMPTY;
+        int gx = panelX() + GRID_X - 1, gy = panelY() + GRID_Y - 1;
+        if (!in(mx, my, gx, gy, COLS * SLOT, ROWS * SLOT)) return ItemStack.EMPTY;
+        if (catalogDirty) rebuild(false);
+        int i = (int) (my - gy) / SLOT * COLS + (int) (mx - gx) / SLOT;
+        var key = catalogEntry(i);
+        return key == null || !independentCell(i) && !counts.containsKey(key) ? ItemStack.EMPTY : key.stack(1);
+    }
+
+    Slot middleTarget(double mx, double my) {
+        if (search == null) return null;
+        var live = activeMenu();
+        if (survival()) {
+            if (getRecipeBookComponent().isVisible() && width < 379) return null;
+            return ClientBackpackGestures.slotAt(live, mx - leftPos, my - topPos);
+        }
+        int gx = panelX() + GRID_X - 1;
+        if (!in(mx, my, gx, panelY() + HOTBAR_Y - 1, COLS * SLOT, SLOT)) return null;
+        int i = (int) (mx - gx) / SLOT;
+        for (var slot : live.slots)
+            if (slot.container == minecraft.player.getInventory() && slot.getContainerSlot() == i) return slot;
+        return null;
+    }
+
     @Override public boolean mouseClicked(double mx, double my, int button) {
         if (minecraft.player == null || search == null) return false;
+        if (!embedded() && ClientBackpackGestures.isPickButton(button)
+            && ClientBackpackGestures.begin(this, session, activeMenu(), button, middleSource(mx, my), middleTarget(mx, my))) return true;
         if (waitingForStock()) return true;
         int cell = tabAt(mx, my);
         if (cell >= 0 && button == 0) {
@@ -601,12 +713,7 @@ public final class BackpackScreen extends InventoryScreen {
         }
         if ((isSearch() || individual()) && search.mouseClicked(mx, my, button)) return true;
         if (button != 0 && button != 1) return false;
-        if (individual() && button == 0 && in(mx, my, x + 132, y + 2, 58, 15)) {
-            if (mx < x + 147 && stashPage > 0) askStashPage(stashPage - 1);
-            if (mx >= x + 175 && stashMore && stashPage < Integer.MAX_VALUE) askStashPage(stashPage + 1);
-            return true;
-        }
-        if (!individual() && current.canScroll() && in(mx, my, x + TRACK_X, y + GRID_Y, 14, 112)) {
+        if (canScroll() && in(mx, my, x + TRACK_X, y + GRID_Y, 14, 112)) {
             if (button == 0 && maxRow() > 0) {
                 scrolling = true;
                 scrollTo(my);
@@ -620,7 +727,7 @@ public final class BackpackScreen extends InventoryScreen {
             int i = ((int) (my - gy) / SLOT) * COLS + (int) (mx - gx) / SLOT;
             var key = catalogEntry(i);
             if (!cursor.isEmpty()) sendStockAction(DEPOSIT_CURSOR, 0, button == 1, cursor);
-            else if (key != null && (individual() || counts.containsKey(key))) sendStockAction(PICK_UP, 0, button == 1, key.stack(1));
+            else if (key != null && (independentCell(i) || counts.containsKey(key))) sendStockAction(PICK_UP, 0, button == 1, key.stack(1));
             return true;
         }
         if (in(mx, my, gx, y + HOTBAR_Y - 1, COLS * SLOT, SLOT)) {
@@ -649,12 +756,14 @@ public final class BackpackScreen extends InventoryScreen {
     }
 
     @Override public boolean mouseDragged(double mx, double my, int button, double dx, double dy) {
+        if (!embedded() && ClientBackpackGestures.drag(this, session, button, middleTarget(mx, my))) return true;
         if (navigationClick && button == 0) return true;
         if (!survival() && scrolling && button == 0) { scrollTo(my); return true; }
         return survival() && !waitingForStock() && super.mouseDragged(mx, my, button, dx, dy);
     }
 
     @Override public boolean mouseReleased(double mx, double my, int button) {
+        if (!embedded() && ClientBackpackGestures.release(this, button)) return true;
         if (navigationClick && button == 0) { navigationClick = false; return true; }
         if (!survival() && scrolling && button == 0) { scrolling = false; return true; }
         return survival() && !waitingForStock() && super.mouseReleased(mx, my, button);

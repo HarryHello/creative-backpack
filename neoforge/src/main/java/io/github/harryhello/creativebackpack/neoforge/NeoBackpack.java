@@ -17,7 +17,7 @@ public final class NeoBackpack {
     }
 
     private static void payloads(RegisterPayloadHandlersEvent event) {
-        var registrar = event.registrar("8");
+        var registrar = event.registrar("9");
         registrar.playToServer(Action.TYPE, Action.CODEC, (action, context) -> {
             if (context.player() instanceof ServerPlayer player)
                 BackpackServer.handle(player, action);

@@ -22,11 +22,16 @@ creative deletion slot. They share the real survival cursor.
   digit (truncated, not rounded up), using k/M/B/T and scientific notation
   above the trillions.
   Hover over an item for its exact count. Mod-added tabs populate automatically;
-  page arrows appear if they do not fit. The bookshelf tab now shows individual
-  modified items (damage, enchantments, custom data, etc.), not creative
-  shortcuts. It pages stock on the server and supports item-ID and name search.
-  Identical instances may share a count on disk, but appear in separate slots
-  here and only one can be picked up at a time.
+  tab-page arrows appear if the category tabs do not fit. The bookshelf tab shows
+  individual modified items (damage, enchantments, custom data, etc.), not
+  creative shortcuts. Its field matches the search tab, and the scroll bar
+  browses server-paged stock without page-number controls. The main Search tab
+  can also find authorized stocked variants. Identical instances may share
+  a count on disk, but appear in separate slots and are picked up one at a time.
+- By default the registry fallback does not list empty operator-only items.
+  Operators can enable Controls → Operator Items Tab to see the catalog.
+  Already stored operator items remain searchable inventory; withdrawing one
+  does not grant vanilla permissions to use or place it.
 
 Client and dedicated server must both use the same build. Stacks differing
 in data components are separate records. Back up the world before upgrading.
@@ -56,7 +61,12 @@ the slot's stack. Existing Shift-click behavior is unchanged. An open panel is t
 explicit destination; without a panel, the shortcut targets the personal bag
 only if direct access is allowed. The server checks the live menu, slot, contents,
 and access permissions. Armor, craft inputs/results, furnace output, and custom
-menus are not targeted by the first version.
+menus are not targeted by the G shortcut.
+
+The vanilla Pick Block binding can use finite personal stock if vanilla cannot
+find the targeted block item in your inventory. In a backpack view, middle-drag
+can fill eligible slots from authorized stock. It honors normal stack limits
+and cannot fill take-only slots. Picking or dragging never generates an item.
 
 Pack authors can set `allowDirectAccess=false` in
 `config/creative_backpack-server.properties` and restart. This blocks both
@@ -87,14 +97,18 @@ When enabled, the recipe book on the survival inventory, workbench, furnace,
 blast furnace, and smoker counts ordinary materials from the authorized bag.
 The open backpack panel determines the bag; without a panel, direct access
 to the personal bag must be allowed. The client receives bounded item counts,
-not a list of item stacks or individual gear. The first version fills only an
-**empty recipe-input grid** and leaves an occupied grid to vanilla. Modified
-gear is never automatically taken from storage.
+not a list of item stacks or individual gear. Repeated clicks can add batches
+to the matching recipe already in the input grid; an unrelated or incompatible
+occupied grid is left to vanilla. Modified gear is never automatically taken
+from storage.
 
 The server checks the same unlocked recipe, current menu/bag and slot capacity
 before moving anything. It uses the vanilla ingredient matcher, takes ordinary
 materials at hand first, and uses the bag for missing items. Result collection
-and recipe remainders are still vanilla. Pack owners can set `allowRecipeBook=false`
+and recipe remainders are still vanilla. Closing a supported menu offers items
+to vanilla inventory first. A remainder that would drop can go back into an
+authorized backpack; if that isn't possible, vanilla still handles the
+remainder. Pack owners can set `allowRecipeBook=false`
 in the server policy; players can also turn off recipe inputs in the Fabric
 Mod Menu settings when permitted.
 
@@ -112,8 +126,9 @@ Ordinary stock stores the registry item ID plus an exact decimal quantity.
 Unmodified tools can stack here even when vanilla does not stack them.
 Independent stock stores the full canonical item NBT, including components,
 in a separate table in the same database. Ordinary catalog, recipe checks
-and the sidebar's ordinary tabs do not load that table. The independent tab reads small
-batches as needed and renders each modified item separately. A direct count
+and the sidebar's ordinary tabs do not load that table. The independent and
+search tabs read individual stock in batches as needed and render each
+modified item separately. A direct count
 looks up the exact variant. The first mutation of independent stock in a bag
 initializes that bag's independent ledger in memory. Large counts of identical
 gear are still represented as one quantity and expanded only for display.
@@ -266,7 +281,7 @@ Build artifacts, if the builds pass, are under the individual loader's
   Minecraft 1.21.1 mappings and released Fabric APIs.
 - The alpha.13 CI build packaged Fabric, Forge, and NeoForge. Its Fabric 1.21.1
   dedicated server passed save, stop, and restart checks for ordinary and modified stock.
-  That did not test client screens; try them in a disposable world.
+  Use a disposable world to verify gameplay on your own loader and modpack.
 
 For an in-game smoke test, first use a disposable world: deposit and withdraw
 ordinary and modded stacks, check two distinct damaged tools, fill all 36

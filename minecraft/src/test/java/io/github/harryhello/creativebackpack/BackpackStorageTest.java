@@ -21,13 +21,16 @@ public final class BackpackStorageTest {
     public static void main(String[] args) throws Exception {
         SharedConstants.tryDetectVersion();
         Bootstrap.bootStrap();
+        IndependentCatalogPagerTest.verify();
         var registries = RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY);
         Path directory = Files.createTempDirectory("creative-backpack-sqlite-test-");
         try {
             verifyDatabase(directory, registries);
             verifyRecipesAndPolicy(directory);
+            BackpackRecipePlacementTest.run();
             verifyPagedSql(directory, registries);
             verifyTransfers();
+            BackpackGesturesTest.verify();
             verifyMultiSource(registries);
         } finally {
             try (var paths = Files.walk(directory)) {

@@ -4,7 +4,6 @@ import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.WeakHashMap;
@@ -12,7 +11,6 @@ import java.util.function.Predicate;
 import io.github.harryhello.creativebackpack.api.BackpackId;
 import io.github.harryhello.creativebackpack.api.BackpackView;
 import io.github.harryhello.creativebackpack.api.BackpackView.Permission;
-import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.item.ItemStack;
@@ -32,7 +30,6 @@ final class MultiBackpackViews {
         List<Visible> sources = List.of();
         int destination = -1;
         int lastLookupTick = Integer.MIN_VALUE;
-        int lastPageTick = Integer.MIN_VALUE;
         Session(BackpackView view, Predicate<ServerPlayer> entry, AbstractContainerMenu menu, long token) {
             this.view = view; this.entry = entry; this.menu = menu; this.token = token;
         }
@@ -178,14 +175,9 @@ final class MultiBackpackViews {
                 send(player, session, VIEW_END, ItemStack.EMPTY, Integer.toString(session.destination), true);
             }
             case VIEW_LOOKUP -> details(player, session, action.stack());
-            case INDIVIDUAL_PAGE -> {
-                int tick = player.serverLevel().getServer().getTickCount();
-                if (session.lastPageTick != tick) {
-                    session.lastPageTick = tick;
-                    page(player, session, action.slot(), action.query());
-                }
-            }
+            case INDIVIDUAL_PAGE -> page(player, session, action.slot(), action.menuId(), action.query());
             case DEPOSIT_CURSOR, DEPOSIT_HOTBAR, PICK_UP -> mutate(player, session, action);
+            case FILL_SLOT -> fillSlot(player, session, action);
             default -> {}
         }
         return true;
@@ -203,6 +195,26 @@ final class MultiBackpackViews {
             if (count.signum() > 0) out.append(s.index()).append(':').append(count).append(';');
         }
         send(player, session, VIEW_DETAIL, key.stack(1), out.toString(), false);
+    }
+
+    private static void fillSlot(ServerPlayer player, Session session, Action action) {
+        if (action.stack().isEmpty()) return;
+        var key = new StackKey(action.stack());
+        var fill = BackpackGestures.prepareFill(player, session.menu, action, key);
+        if (fill == null) return;
+        var plan = planWithdrawal(session.sources, key, fill.capacity());
+        if (plan.isEmpty()) return;
+        for (var source : plan.keySet()) source.bag().ledger(key);
+        int amount = 0;
+        for (var entry : plan.entrySet()) {
+            entry.getKey().bag().applyDeltas(Map.of(key, BigInteger.valueOf(-entry.getValue())));
+            amount += entry.getValue();
+        }
+        fill.apply(key, amount);
+        session.menu.broadcastChanges();
+        for (var source : plan.keySet()) BackpackServer.singleStockChanged(player, source.id(), source.bag(), key);
+        stockChanged(player.serverLevel().getServer(), plan.keySet().stream().map(Visible::id)
+            .collect(java.util.stream.Collectors.toSet()), Set.of(key));
     }
 
     private static void mutate(ServerPlayer player, Session session, Action action) {
@@ -265,30 +277,20 @@ final class MultiBackpackViews {
         }
     }
 
-    private static void page(ServerPlayer player, Session session, int page, String query) {
-        if (page < 0) return;
+    private static void page(ServerPlayer player, Session session, int page, int ticket, String query) {
+        if (page < 0 || ticket <= 0 || (long) page * 45 >= Integer.MAX_VALUE) return;
         Iterable<Map.Entry<StackKey, BigInteger>> entries = () -> session.sources.stream()
             .flatMap(source -> java.util.stream.StreamSupport.stream(source.bag().independentEntries().spliterator(), false))
             .iterator();
-        String filter = query.strip().toLowerCase(Locale.ROOT);
-        send(player, session, PAGE_START, ItemStack.EMPTY, Integer.toString(page), false);
-        BigInteger skip = BigInteger.valueOf((long) page * 45);
-        int sent = 0;
-        boolean more = false;
-        for (var entry : entries) {
-            var sample = entry.getKey().stack(1);
-            if (!filter.isEmpty() && !BuiltInRegistries.ITEM.getKey(sample.getItem()).toString().contains(filter)
-                && !sample.getHoverName().getString().toLowerCase(Locale.ROOT).contains(filter)) continue;
-            var slots = entry.getValue();
-            if (skip.compareTo(slots) >= 0) { skip = skip.subtract(slots); continue; }
-            slots = slots.subtract(skip);
-            skip = BigInteger.ZERO;
-            int rows = slots.min(BigInteger.valueOf(45 - sent)).intValueExact();
-            for (int i = 0; i < rows; i++) send(player, session, PAGE_ITEM, sample, "1", false);
-            sent += rows;
-            if (slots.compareTo(BigInteger.valueOf(rows)) > 0) { more = true; break; }
+        String reply = Integer.toString(ticket);
+        send(player, session, PAGE_START, ItemStack.EMPTY, reply, false);
+        if (!IndependentCatalogPager.allowRequest(player)) {
+            send(player, session, PAGE_END, ItemStack.EMPTY, reply + ":-2", false);
+            return;
         }
-        send(player, session, PAGE_END, ItemStack.EMPTY, Integer.toString(page), more);
+        var window = IndependentCatalogPager.read(entries, page, query);
+        for (var stack : window.items()) send(player, session, PAGE_ITEM, stack, "1", false);
+        send(player, session, PAGE_END, ItemStack.EMPTY, reply + ":" + window.exactSize(), window.exactSize() < 0);
     }
 
     private static void send(ServerPlayer player, Session session, int kind, ItemStack item, String data, boolean flag) {
