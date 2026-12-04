@@ -38,13 +38,15 @@ in data components are separate records. Back up the world before upgrading.
   persistence, and packet models using Mojang mappings.
 - `fabric/`, `forge/`, `neoforge/`: loader initialization, key binding and networking.
 
-## Container overlay and transfer key
+## Container sidebar and transfer key
 
 On supported vanilla screens, press **B** or click the chest button to show the
-stock side panel without replacing the original menu. The panel uses the original
-cursor; click its stock to withdraw or click the grid with an item to deposit.
-On narrow screens the panel overlays part of the original screen and can be closed
-again with B. Workbench and furnace recipe-book behavior is unchanged.
+creative-style catalog in the left recipe-book area. The real container stays
+open on the right and keeps its regular slots and cursor. The recipe-book button
+switches back to recipes; the two sidebars never open together. On narrow screens
+the catalog scales to fit rather than covering slots. In supported containers
+without a recipe book, the catalog uses the same left-side position. Click stock
+to withdraw, or click the catalog while carrying an item to deposit.
 
 Hover an ordinary inventory/container slot and press **G** (rebindable) to store
 the slot's stack. Existing Shift-click behavior is unchanged. An open panel is the
@@ -107,7 +109,7 @@ Ordinary stock stores the registry item ID plus an exact decimal quantity.
 Unmodified tools can stack here even when vanilla does not stack them.
 Independent stock stores the full canonical item NBT, including components,
 in a separate table in the same database. Ordinary catalog, recipe checks
-and container sidebar do not load that table. The independent tab reads small
+and the sidebar's ordinary tabs do not load that table. The independent tab reads small
 batches as needed and renders each modified item separately. A direct count
 looks up the exact variant. The first mutation of independent stock in a bag
 initializes that bag's independent ledger in memory. Large counts of identical
@@ -259,8 +261,9 @@ Build artifacts, if the builds pass, are under the individual loader's
   zero balances, distinct components and independent/shared storage scopes.
 - Shared Minecraft code and Fabric entry points: compiled against official
   Minecraft 1.21.1 mappings and released Fabric APIs.
-- Forge and NeoForge entry points: source included; full builds and game
-  smoke tests are still required. Do not use on an important world yet.
+- The alpha.13 CI build packaged Fabric, Forge, and NeoForge. Its Fabric 1.21.1
+  dedicated server passed save, stop, and restart checks for ordinary and modified stock.
+  That did not test client screens; try them in a disposable world.
 
 For an in-game smoke test, first use a disposable world: deposit and withdraw
 ordinary and modded stacks, check two distinct damaged tools, fill all 36

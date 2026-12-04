@@ -14,6 +14,8 @@ import io.github.harryhello.creativebackpack.core.StockCountLabel;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.inventory.InventoryScreen;
+import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
+import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
@@ -28,13 +30,15 @@ import net.minecraft.world.level.GameType;
 import static io.github.harryhello.creativebackpack.BackpackPackets.*;
 
 public final class BackpackScreen extends InventoryScreen {
-    private static final int COLS = 9, ROWS = 5, SLOT = 18, WIDTH = 195, HEIGHT = 136;
+    static final int WIDTH = 195, HEIGHT = 136;
+    private static final int COLS = 9, ROWS = 5, SLOT = 18;
     private static final int GRID_X = 9, GRID_Y = 18, HOTBAR_Y = 112, TRACK_X = 175, SCROLL_TRAVEL = 95;
     private static final int SEARCH_CELL = 6, INVENTORY_CELL = 13;
     private static final String SPRITES = "container/creative_inventory/";
     private final Consumer<Action> send;
     private final long session;
     private final boolean multi;
+    private final AbstractContainerScreen<?> host;
     private final Map<Integer, SourceLabel> sources = new LinkedHashMap<>();
     private record SourceLabel(Component name, boolean extract, boolean insert) {}
     private int destination = -1, viewPoll;
@@ -55,7 +59,12 @@ public final class BackpackScreen extends InventoryScreen {
     private long stockReplyDeadline, viewerTransitionUntil;
 
     public BackpackScreen(Player player, long session, Consumer<Action> send, boolean multi) {
+        this(player, session, send, multi, null);
+    }
+
+    BackpackScreen(Player player, long session, Consumer<Action> send, boolean multi, AbstractContainerScreen<?> host) {
         super(player);
+        this.host = host;
         this.session = session;
         this.send = send;
         this.multi = multi;
@@ -63,9 +72,22 @@ public final class BackpackScreen extends InventoryScreen {
 
     long session() { return session; }
 
+    private boolean embedded() { return host != null; }
+    private AbstractContainerMenu activeMenu() { return embedded() ? host.getMenu() : menu; }
+    boolean searchFocused() { return search != null && (isSearch() || individual()) && search.isFocused(); }
+    void blurSearch() { if (search != null) search.setFocused(false); }
+    void disposePanel() { fadedItems.close(); }
+    void tickPanel() {
+        if (++viewPoll >= 20) {
+            viewPoll = 0;
+            send.accept(new Action(VIEW_POLL, session, 0, false, ItemStack.EMPTY));
+        }
+        if (individual() && stashQueryDirty && !waitingForStock()) askStashPage(0);
+    }
+
     @Override protected void init() {
-        super.init();
-        if (minecraft.player == null || minecraft.level == null || minecraft.screen != this) return;
+        if (!embedded()) super.init();
+        if (minecraft.player == null || minecraft.level == null || minecraft.screen != (embedded() ? host : this)) return;
         CreativeModeTabs.tryRebuildTabContents(minecraft.level.enabledFeatures(), false, minecraft.level.registryAccess());
         groups = CreativeModeTabs.tabs();
         arrangeTabs();
@@ -103,11 +125,7 @@ public final class BackpackScreen extends InventoryScreen {
             return;
         }
         super.containerTick();
-        if (++viewPoll >= 20) {
-            viewPoll = 0;
-            send.accept(new Action(VIEW_POLL, session, 0, false, ItemStack.EMPTY));
-        }
-        if (individual() && stashQueryDirty && !waitingForStock()) askStashPage(0);
+        tickPanel();
     }
 
     private void arrangeTabs() {
@@ -116,7 +134,7 @@ public final class BackpackScreen extends InventoryScreen {
         var extra = new ArrayList<CreativeModeTab>();
         for (var group : groups) {
             switch (group.getType()) {
-                case INVENTORY -> base[INVENTORY_CELL] = group;
+                case INVENTORY -> { if (!embedded()) base[INVENTORY_CELL] = group; }
                 case SEARCH -> base[SEARCH_CELL] = group;
                 default -> {
                     ResourceLocation id = BuiltInRegistries.CREATIVE_MODE_TAB.getKey(group);
@@ -162,8 +180,8 @@ public final class BackpackScreen extends InventoryScreen {
     private boolean individual() { return current != null && current.getType() == Type.HOTBAR; }
     private boolean survival() { return current != null && current.getType() == Type.INVENTORY; }
     private boolean isSearch() { return current != null && current.getType() == Type.SEARCH; }
-    private int panelX() { return survival() ? leftPos : (width - WIDTH) / 2; }
-    private int panelY() { return survival() ? topPos : (height - HEIGHT) / 2; }
+    private int panelX() { return embedded() ? 0 : survival() ? leftPos : (width - WIDTH) / 2; }
+    private int panelY() { return embedded() ? 0 : survival() ? topPos : (height - HEIGHT) / 2; }
     private int panelWidth() { return survival() ? imageWidth : WIDTH; }
     private int panelHeight() { return survival() ? imageHeight : HEIGHT; }
 
@@ -355,7 +373,8 @@ public final class BackpackScreen extends InventoryScreen {
             return;
         }
         if (catalogDirty) rebuild(false);
-        renderBackground(gui, mx, my, tick);
+        if (embedded()) renderBg(gui, tick, mx, my);
+        else renderBackground(gui, mx, my, tick);
         if (individual()) {
             search.setX(panelX() + 66);
             search.setWidth(63);
@@ -410,7 +429,7 @@ public final class BackpackScreen extends InventoryScreen {
         }
         for (int i = 0; i < COLS; i++) {
             int x = left + GRID_X + i * SLOT, y = top + HOTBAR_Y;
-            var stack = menu.getSlot(InventoryMenu.USE_ROW_SLOT_START + i).getItem();
+            var stack = minecraft.player.getInventory().getItem(i);
             if (!stack.isEmpty()) {
                 gui.renderItem(stack, x, y);
                 gui.renderItemDecorations(font, stack, x, y);
@@ -423,8 +442,8 @@ public final class BackpackScreen extends InventoryScreen {
             }
         }
         drawNavigation(gui, mx, my);
-        var cursor = menu.getCarried();
-        if (!cursor.isEmpty()) {
+        var cursor = activeMenu().getCarried();
+        if (!cursor.isEmpty() && !embedded()) {
             gui.pose().pushPose();
             gui.pose().translate(0f, 0f, 232f);
             gui.renderItem(cursor, mx - 8, my - 8);
@@ -433,7 +452,7 @@ public final class BackpackScreen extends InventoryScreen {
         } else if (targetHover) {
             gui.renderComponentTooltip(font, List.of(targetLabel(),
                 Component.translatable("creative_backpack.view.cycle")), mx, my);
-        } else if (!hovered.isEmpty()) {
+        } else if (cursor.isEmpty() && !hovered.isEmpty()) {
             if (hoveredCount == null && (!multi || hoveredStock == null)) gui.renderTooltip(font, hovered, mx, my);
             else {
                 var info = new ArrayList<>(getTooltipFromContainerItem(hovered));
@@ -492,19 +511,22 @@ public final class BackpackScreen extends InventoryScreen {
         return tab.getType() == Type.HOTBAR ? Component.translatable("creative_backpack.individual") : tab.getDisplayName();
     }
 
+    private int navigationX() { return panelX() + (embedded() ? 144 : panelWidth() + 2); }
+    private int navigationY() { return panelY() + (embedded() ? panelHeight() + 1 : -21); }
+
     private void drawNavigation(GuiGraphics gui, int mx, int my) {
         if (pages.size() > 1) {
-            int x = panelX() + panelWidth() + 4, y = panelY() - 17;
+            int x = navigationX() + 2, y = navigationY() + 4;
             gui.drawString(font, "<", x, y, page > 0 ? 0xffffff : 0x808080);
             gui.drawString(font, ">", x + 12, y, page + 1 < pages.size() ? 0xffffff : 0x808080);
         }
         int cell = tabAt(mx, my);
-        if (cell >= 0 && menu.getCarried().isEmpty())
+        if (cell >= 0 && activeMenu().getCarried().isEmpty())
             gui.renderTooltip(font, tabTitle(pages.get(page)[cell]), mx, my);
     }
 
     BackpackRecipeFocus.Hit recipeFocus(double mx, double my) {
-        if (search == null || survival() || !menu.getCarried().isEmpty()) return null;
+        if (search == null || survival() || !activeMenu().getCarried().isEmpty()) return null;
         if (catalogDirty) rebuild(false);
         int gx = panelX() + GRID_X - 1, gy = panelY() + GRID_Y - 1;
         if (!in(mx, my, gx, gy, COLS * SLOT, ROWS * SLOT)) return null;
@@ -555,9 +577,9 @@ public final class BackpackScreen extends InventoryScreen {
             return true;
         }
         int x = panelX(), y = panelY();
-        if (button == 0 && pages.size() > 1 && in(mx, my, x + panelWidth() + 2, y - 21, 25, 17)) {
+        if (button == 0 && pages.size() > 1 && in(mx, my, navigationX(), navigationY(), 25, 17)) {
             navigationClick = true;
-            page = Math.clamp(page + (mx < x + panelWidth() + 14 ? -1 : 1), 0, pages.size() - 1);
+            page = Math.clamp(page + (mx < navigationX() + 12 ? -1 : 1), 0, pages.size() - 1);
             if (!isSearch() && !survival() && pageOf(current) != page) {
                 for (int i = 0; i < 14; i++) {
                     if (i == SEARCH_CELL || i == INVENTORY_CELL || pages.get(page)[i] == null) continue;
@@ -594,7 +616,7 @@ public final class BackpackScreen extends InventoryScreen {
         int gx = x + GRID_X - 1, gy = y + GRID_Y - 1;
         if (in(mx, my, gx, gy, COLS * SLOT, ROWS * SLOT)) {
             if (catalogDirty) rebuild(false);
-            var cursor = menu.getCarried();
+            var cursor = activeMenu().getCarried();
             int i = ((int) (my - gy) / SLOT) * COLS + (int) (mx - gx) / SLOT;
             var key = catalogEntry(i);
             if (!cursor.isEmpty()) sendStockAction(DEPOSIT_CURSOR, 0, button == 1, cursor);
@@ -603,7 +625,15 @@ public final class BackpackScreen extends InventoryScreen {
         }
         if (in(mx, my, gx, y + HOTBAR_Y - 1, COLS * SLOT, SLOT)) {
             int slot = (int) (mx - gx) / SLOT;
-            if (hasShiftDown() && menu.getCarried().isEmpty()) {
+            if (embedded()) {
+                var live = activeMenu();
+                for (var entry : live.slots) {
+                    if (entry.container != minecraft.player.getInventory() || entry.getContainerSlot() != slot) continue;
+                    minecraft.gameMode.handleInventoryMouseClick(live.containerId, entry.index, button,
+                        hasShiftDown() ? ClickType.QUICK_MOVE : ClickType.PICKUP, minecraft.player);
+                    break;
+                }
+            } else if (hasShiftDown() && activeMenu().getCarried().isEmpty()) {
                 var stack = minecraft.player.getInventory().getItem(slot);
                 if (!stack.isEmpty()) sendStockAction(DEPOSIT_HOTBAR, slot, button == 1, stack);
             } else minecraft.gameMode.handleInventoryMouseClick(menu.containerId, InventoryMenu.USE_ROW_SLOT_START + slot,
@@ -638,6 +668,7 @@ public final class BackpackScreen extends InventoryScreen {
             }
             return !waitingForStock() && super.keyPressed(key, scan, modifiers);
         }
+        if (embedded()) return searchFocused() && search.keyPressed(key, scan, modifiers);
         if (key == GLFW.GLFW_KEY_ESCAPE) { onClose(); return true; }
         if ((isSearch() || individual()) && search.keyPressed(key, scan, modifiers)) return true;
         if (!isSearch() && !individual() && (minecraft.options.keyInventory.matches(key, scan) || BackpackKey.OPEN_KEY.matches(key, scan))) {
@@ -648,6 +679,6 @@ public final class BackpackScreen extends InventoryScreen {
     }
 
     @Override public boolean charTyped(char c, int modifiers) {
-        return survival() ? super.charTyped(c, modifiers) : (isSearch() || individual()) && search.charTyped(c, modifiers);
+        return survival() ? super.charTyped(c, modifiers) : searchFocused() && search.charTyped(c, modifiers);
     }
 }

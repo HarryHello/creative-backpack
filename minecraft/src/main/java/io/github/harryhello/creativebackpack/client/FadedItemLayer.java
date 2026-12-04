@@ -25,10 +25,13 @@ final class FadedItemLayer implements AutoCloseable {
         var window = Minecraft.getInstance().getWindow();
         double guiScale = window.getGuiScale();
         int framebufferW = window.getWidth(), framebufferH = window.getHeight();
-        int left = Math.max(0, (int) Math.floor(x * guiScale));
-        int top = Math.max(0, (int) Math.floor(y * guiScale));
-        int right = Math.min(framebufferW, (int) Math.ceil((x + width) * guiScale));
-        int bottom = Math.min(framebufferH, (int) Math.ceil((y + height) * guiScale));
+        // The hosted catalog can be translated and uniformly scaled by its container.
+        var pose = gui.pose().last().pose();
+        float sx = pose.m00(), sy = pose.m11(), tx = pose.m30(), ty = pose.m31();
+        int left = Math.max(0, (int) Math.floor((x * sx + tx) * guiScale));
+        int top = Math.max(0, (int) Math.floor((y * sy + ty) * guiScale));
+        int right = Math.min(framebufferW, (int) Math.ceil(((x + width) * sx + tx) * guiScale));
+        int bottom = Math.min(framebufferH, (int) Math.ceil(((y + height) * sy + ty) * guiScale));
         if (right <= left || bottom <= top) return;
 
         int drawFramebuffer = GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING);
@@ -51,8 +54,8 @@ final class FadedItemLayer implements AutoCloseable {
                 RenderSystem.viewport(viewport.get(0), viewport.get(1), viewport.get(2), viewport.get(3));
             }
         }
-        composite(gui, (float) (left / guiScale), (float) (top / guiScale),
-            (float) (right / guiScale), (float) (bottom / guiScale));
+        composite(gui, ((float) (left / guiScale) - tx) / sx, ((float) (top / guiScale) - ty) / sy,
+            ((float) (right / guiScale) - tx) / sx, ((float) (bottom / guiScale) - ty) / sy);
     }
 
     private void ensureTarget(int width, int height) {

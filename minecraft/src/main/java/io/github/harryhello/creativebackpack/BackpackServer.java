@@ -86,7 +86,7 @@ public final class BackpackServer {
             if (data.deleted() || !canUse(viewer, id, session.guard(), session.menu())) {
                 revoke(viewer, session);
             } else if (key != null) {
-                if (session.panel() || key.individual()) transport.accept(viewer, signal(PAGE_CHANGED, session.token()));
+                if (key.individual()) transport.accept(viewer, signal(PAGE_CHANGED, session.token()));
                 else transport.accept(viewer, new Stock(STOCK, session.token(), key.stack(1), data.count(key).toString(), false));
             }
         }
@@ -146,13 +146,11 @@ public final class BackpackServer {
                     revoke(viewer, session);
                     continue;
                 }
-                boolean pageChanged = session.panel();
-                if (!session.panel()) {
-                    for (var key : updates) {
-                        if (key.individual()) pageChanged = true;
-                        else transport.accept(viewer, new Stock(STOCK, session.token(), key.stack(1),
-                            bag.count(key).toString(), false));
-                    }
+                boolean pageChanged = false;
+                for (var key : updates) {
+                    if (key.individual()) pageChanged = true;
+                    else transport.accept(viewer, new Stock(STOCK, session.token(), key.stack(1),
+                        bag.count(key).toString(), false));
                 }
                 if (pageChanged)
                     transport.accept(viewer, signal(PAGE_CHANGED, session.token()));
@@ -180,12 +178,8 @@ public final class BackpackServer {
         SESSIONS.put(player, session);
         transport.accept(player, new Stock(panel ? SHOW_PANEL : SHOW, token, ItemStack.EMPTY,
             Integer.toString(menu.containerId), false));
-        if (!panel) {
-            data.ledger().snapshot().forEach((key, count) -> {
-                if (!key.individual())
-                    transport.accept(player, new Stock(STOCK, token, key.stack(1), count.toString(), false));
-            });
-        }
+        data.ledger().snapshot().forEach((key, count) ->
+            transport.accept(player, new Stock(STOCK, token, key.stack(1), count.toString(), false)));
         return true;
     }
 
@@ -353,8 +347,8 @@ public final class BackpackServer {
             return;
         }
         if (action.kind() == VIEW_POLL) return;
-        if (action.kind() == PANEL_PAGE || action.kind() == INDIVIDUAL_PAGE) {
-            if ((action.kind() == PANEL_PAGE) == session.panel()) sendPage(player, session, action.slot(), action.query());
+        if (action.kind() == INDIVIDUAL_PAGE) {
+            sendPage(player, session, action.slot(), action.query());
             return;
         }
         var menu = session.menu();
@@ -367,6 +361,7 @@ public final class BackpackServer {
         boolean changed = false;
         switch (action.kind()) {
             case DEPOSIT_HOTBAR -> {
+                if (session.panel()) return;
                 var source = cursor.isEmpty() && action.slot() >= 0 && action.slot() < 9
                     ? inventory.getItem(action.slot()) : ItemStack.EMPTY;
                 if (!source.isEmpty() && key.equals(new StackKey(source))) {
@@ -455,7 +450,7 @@ public final class BackpackServer {
                 revoke(viewer, session);
                 continue;
             }
-            if (session.panel() || key.individual()) {
+            if (key.individual()) {
                 transport.accept(viewer, new Stock(PAGE_CHANGED, session.token(), ItemStack.EMPTY, "", viewer == player && response));
             } else {
                 transport.accept(viewer, new Stock(STOCK, session.token(), key.stack(1), count, viewer == player && response));
@@ -464,14 +459,14 @@ public final class BackpackServer {
     }
 
     private static void sendPage(ServerPlayer player, Session session, int page, String query) {
-        int size = session.panel() ? 20 : 45;
+        int size = 45;
         String filter = query.strip().toLowerCase(Locale.ROOT);
         if (page < 0) return;
         BigInteger skip = BigInteger.valueOf((long) page * size);
         int sent = 0;
         boolean more = false;
         transport.accept(player, new Stock(PAGE_START, session.token(), ItemStack.EMPTY, Integer.toString(page), false));
-        var entries = session.panel() ? session.data().ledger().orderedEntries() : session.data().independentEntries();
+        var entries = session.data().independentEntries();
         for (var entry : entries) {
             var key = entry.getKey();
             if (!filter.isEmpty()) {

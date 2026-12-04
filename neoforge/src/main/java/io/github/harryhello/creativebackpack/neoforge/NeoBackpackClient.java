@@ -41,7 +41,7 @@ public final class NeoBackpackClient {
 
     @SubscribeEvent public static void key(ScreenEvent.KeyPressed.Pre event) {
         if (event.getScreen() instanceof AbstractContainerScreen<?> screen
-            && BackpackPanel.key(screen, screen.getSlotUnderMouse(), event.getKeyCode(), event.getScanCode()))
+            && BackpackPanel.key(screen, screen.getSlotUnderMouse(), event.getKeyCode(), event.getScanCode(), event.getModifiers()))
             event.setCanceled(true);
     }
 

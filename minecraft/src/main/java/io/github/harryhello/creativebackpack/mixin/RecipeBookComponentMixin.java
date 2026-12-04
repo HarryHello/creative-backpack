@@ -1,6 +1,7 @@
 package io.github.harryhello.creativebackpack.mixin;
 
 import io.github.harryhello.creativebackpack.client.ClientRecipeMaterials;
+import io.github.harryhello.creativebackpack.client.BackpackPanel;
 import net.minecraft.client.gui.screens.recipebook.RecipeBookComponent;
 import net.minecraft.world.entity.player.StackedContents;
 import net.minecraft.world.inventory.RecipeBookMenu;
@@ -19,6 +20,11 @@ abstract class RecipeBookComponentMixin {
     @Shadow public abstract boolean isVisible();
     @Shadow private void updateStackedContents() { throw new AssertionError(); }
     @Unique private long creativeBackpack$seenStock;
+
+    @Inject(method = "toggleVisibility", at = @At("HEAD"), require = 1)
+    private void creativeBackpack$swapSidebar(CallbackInfo ci) {
+        BackpackPanel.beforeRecipeToggle((RecipeBookComponent) (Object) this);
+    }
 
     @Inject(method = {"initVisuals", "updateStackedContents"}, at = @At(value = "INVOKE",
         target = "Lnet/minecraft/world/inventory/RecipeBookMenu;fillCraftSlotsStackedContents(Lnet/minecraft/world/entity/player/StackedContents;)V",

@@ -1,16 +1,16 @@
 package io.github.harryhello.creativebackpack.client;
 
-import java.math.BigInteger;
-import java.util.ArrayList;
-import java.util.List;
 import io.github.harryhello.creativebackpack.ContainerAccess;
-import io.github.harryhello.creativebackpack.core.StockCountLabel;
+import io.github.harryhello.creativebackpack.mixin.ContainerScreenLayout;
 import net.minecraft.Util;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.AbstractButton;
+import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
+import net.minecraft.client.gui.screens.recipebook.RecipeBookComponent;
+import net.minecraft.client.gui.screens.recipebook.RecipeUpdateListener;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.ItemStack;
@@ -19,15 +19,15 @@ import net.minecraft.world.level.GameType;
 import org.lwjgl.glfw.GLFW;
 import static io.github.harryhello.creativebackpack.BackpackPackets.*;
 
-/** A stock-only side panel; the real container screen and its cursor stay active. */
+/** The creative-style catalog occupies the left recipe-book area of a live vanilla menu. */
 public final class BackpackPanel {
-    private static final int WIDTH = 106, HEIGHT = 111, COLS = 5, SLOT = 18;
-    private static final List<Entry> items = new ArrayList<>();
-    private record Entry(ItemStack stack, BigInteger count) {}
-    private static Screen owner;
-    private static long session, waitUntil, pendingUntil;
-    private static boolean dirty, more;
-    private static int page, x, y, buttonX, buttonY, capturedButton = -1;
+    private static final int GAP = 5, MARGIN = 4, TAB_TOP = 28, TAB_BOTTOM = 24, BUTTON = 17;
+    private static AbstractContainerScreen<?> host;
+    private static BackpackScreen catalog;
+    private static long pendingUntil;
+    private static float scale = 1;
+    private static int x, y, buttonX, buttonY;
+    private static int capturedButton = -1;
 
     private BackpackPanel() {}
 
@@ -40,146 +40,170 @@ public final class BackpackPanel {
             && ContainerAccess.supports(s.getMenu());
     }
 
+    private static boolean open(Screen screen) { return catalog != null && host == screen; }
+
     static void tick(Screen screen) {
         if (screen == null) capturedButton = -1;
-        if (owner != null && (owner != screen || !supports(screen))) close();
-        if (session != 0 && dirty && Util.getMillis() >= waitUntil) request(page);
+        if (host != null && (host != screen || !supports(screen))) close();
+        if (catalog != null) catalog.tickPanel();
     }
 
     private static void toggle(Screen screen) {
         if (!supports(screen)) return;
-        if (owner == screen && session != 0) {
+        if (open(screen)) {
             close();
             return;
         }
-        if (owner == screen && pendingUntil > Util.getMillis()) return;
-        owner = screen;
+        if (host == screen && pendingUntil > Util.getMillis()) return;
+        host = (AbstractContainerScreen<?>) screen;
         pendingUntil = Util.getMillis() + 2000;
-        var menu = ((AbstractContainerScreen<?>) screen).getMenu();
-        BackpackKey.send(new Action(OPEN_PANEL, 0, menu.containerId, 0, false, ItemStack.EMPTY));
+        BackpackKey.send(new Action(OPEN_PANEL, 0, host.getMenu().containerId, 0, false, ItemStack.EMPTY));
+    }
+
+    private static RecipeBookComponent recipeBook(Screen screen) {
+        return screen instanceof RecipeUpdateListener listener ? listener.getRecipeBookComponent() : null;
+    }
+
+    public static void beforeRecipeToggle(RecipeBookComponent recipe) {
+        if (catalog != null && recipeBook(host) == recipe) close();
     }
 
     private static void close() {
-        if (session != 0) BackpackKey.send(new Action(CLOSE, session, 0, false, ItemStack.EMPTY));
-        owner = null;
-        session = 0;
-        pendingUntil = waitUntil = 0;
-        dirty = more = false;
-        items.clear();
+        var prior = catalog;
+        var oldHost = host;
+        catalog = null;
+        host = null;
+        pendingUntil = 0;
+        if (prior != null) {
+            BackpackKey.send(new Action(CLOSE, prior.session(), 0, false, ItemStack.EMPTY));
+            prior.disposePanel();
+            var layout = (ContainerScreenLayout) oldHost;
+            if (Minecraft.getInstance().screen == oldHost)
+                moveHost(oldHost, (oldHost.width - layout.creativeBackpack$width()) / 2);
+        }
     }
 
     static boolean accept(Stock packet) {
-        var screen = Minecraft.getInstance().screen;
+        var game = Minecraft.getInstance();
+        var screen = game.screen;
         if (packet.kind() == SHOW_PANEL) {
             if (supports(screen)
                 && packet.count().equals(Integer.toString(((AbstractContainerScreen<?>) screen).getMenu().containerId))) {
-                owner = screen;
-                session = packet.session();
-                pendingUntil = 0;
-                request(0);
+                close();
+                host = (AbstractContainerScreen<?>) screen;
+                var recipe = recipeBook(screen);
+                if (recipe != null && recipe.isVisible()) {
+                    recipe.toggleVisibility();
+                    moveHost(host, recipe.updateScreenPosition(screen.width, ((ContainerScreenLayout) host).creativeBackpack$width()));
+                }
+                catalog = new BackpackScreen(game.player, packet.session(), BackpackKey::send, false, host);
+                catalog.init(game, BackpackScreen.WIDTH, BackpackScreen.HEIGHT);
+                prepare(screen);
             } else BackpackKey.send(new Action(CLOSE, packet.session(), 0, false, ItemStack.EMPTY));
             return true;
         }
-        if (session == 0 || session != packet.session() || screen != owner) return false;
-        switch (packet.kind()) {
-            case HIDE -> close();
-            case PAGE_START -> items.clear();
-            case PAGE_ITEM -> items.add(new Entry(packet.stack(), new BigInteger(packet.count())));
-            case PAGE_END -> {
-                more = packet.response(); waitUntil = 0;
-                if (items.isEmpty() && page > 0) request(page - 1);
-            }
-            case PAGE_CHANGED -> {
-                if (packet.response()) waitUntil = 0;
-                dirty = true;
-            }
-            default -> { return false; }
-        }
+        if (!open(screen) || catalog.session() != packet.session()) return false;
+        if (packet.kind() == HIDE) close();
+        else catalog.accept(packet);
         return true;
     }
 
-    private static void request(int targetPage) {
-        page = Math.max(0, targetPage);
-        dirty = false;
-        waitUntil = Util.getMillis() + 3000;
-        BackpackKey.send(new Action(PANEL_PAGE, session, page, false, ItemStack.EMPTY));
+    private static void moveHost(AbstractContainerScreen<?> screen, int next) {
+        var layout = (ContainerScreenLayout) screen;
+        int previous = layout.creativeBackpack$left();
+        int delta = next - previous;
+        if (delta == 0) return;
+        int right = previous + layout.creativeBackpack$width();
+        for (var child : screen.children()) {
+            if (child instanceof AbstractWidget widget && widget.getX() >= previous && widget.getX() < right)
+                widget.setX(widget.getX() + delta);
+        }
+        layout.creativeBackpack$left(next);
+    }
+
+    public static void prepare(Screen screen) {
+        if (!open(screen)) return;
+        var recipe = recipeBook(host);
+        // A resize or a different mod can restore recipe visibility without using its button.
+        if (recipe != null && recipe.isVisible()) {
+            recipe.toggleVisibility(); // closes this sidebar first, so only one ever stays open
+            return;
+        }
+        var layout = (ContainerScreenLayout) host;
+        int menuWidth = layout.creativeBackpack$width();
+        int menuHeight = layout.creativeBackpack$height();
+        scale = Math.min(1f, Math.min(
+            (screen.width - menuWidth - 2f * MARGIN - GAP) / BackpackScreen.WIDTH,
+            (screen.height - 2f * MARGIN) / (BackpackScreen.HEIGHT + TAB_TOP + TAB_BOTTOM)));
+        if (scale <= 0) {
+            close();
+            return;
+        }
+        int paneWidth = (int) Math.ceil(BackpackScreen.WIDTH * scale);
+        x = (screen.width - paneWidth - GAP - menuWidth) / 2;
+        int nextLeft = x + paneWidth + GAP;
+        int aligned = layout.creativeBackpack$top() + (menuHeight - Math.round(BackpackScreen.HEIGHT * scale)) / 2;
+        y = Math.clamp(aligned, (int) Math.ceil(TAB_TOP * scale),
+            screen.height - (int) Math.ceil((BackpackScreen.HEIGHT + TAB_BOTTOM) * scale));
+        moveHost(host, nextLeft);
     }
 
     public static void render(Screen screen, GuiGraphics gui, int mx, int my, int left, int top, int menuWidth) {
         if (!supports(screen)) return;
         var game = Minecraft.getInstance();
-        int right = left + menuWidth + 4;
-        x = right + WIDTH <= screen.width ? right : left >= WIDTH + 4 ? left - WIDTH - 4 : Math.max(0, screen.width - WIDTH);
-        y = Math.clamp(top, 0, Math.max(0, screen.height - HEIGHT));
-        buttonX = Math.clamp(right, 0, Math.max(0, screen.width - 17));
-        buttonY = y;
-        gui.pose().pushPose();
-        try {
-            gui.pose().translate(0, 0, 450);
-            if (owner == screen && session != 0) {
-                gui.fill(x, y, x + WIDTH, y + HEIGHT, 0xff202020);
-                gui.fill(x + 2, y + 2, x + WIDTH - 2, y + HEIGHT - 2, 0xffc6c6c6);
-                gui.drawString(game.font, Component.translatable("creative_backpack.title"), x + 6, y + 5, 0xff303030, false);
-                Entry hovered = null;
-                for (int i = 0; i < 20; i++) {
-                    int sx = x + 8 + i % COLS * SLOT, sy = y + 18 + i / COLS * SLOT;
-                    gui.fill(sx - 1, sy - 1, sx + 17, sy + 17, 0xff8b8b8b);
-                    if (i < items.size()) {
-                        var entry = items.get(i);
-                        gui.renderItem(entry.stack(), sx, sy);
-                        if (entry.count().compareTo(BigInteger.ONE) > 0) {
-                            String text = StockCountLabel.format(entry.count());
-                            float scale = Math.min(1f, 16f / (game.font.width(text) + 1));
-                            gui.pose().pushPose();
-                            gui.pose().translate(sx + 17, sy + 17, 200);
-                            gui.pose().scale(scale, scale, 1);
-                            gui.drawString(game.font, text, -game.font.width(text), -game.font.lineHeight, 0xffffffff);
-                            gui.pose().popPose();
-                        }
-                        if (in(mx, my, sx - 1, sy - 1, 18, 18)) hovered = entry;
-                    }
-                }
-                gui.drawString(game.font, "<", x + 8, y + 96, page > 0 ? 0xff202020 : 0xff848484, false);
-                gui.drawCenteredString(game.font, Long.toString((long) page + 1), x + WIDTH / 2, y + 96, 0xff202020);
-                gui.drawString(game.font, ">", x + WIDTH - 14, y + 96, more ? 0xff202020 : 0xff848484, false);
-                gui.drawString(game.font, "×", x + WIDTH - 12, y + 4, 0xff202020, false);
-                var cursor = ((AbstractContainerScreen<?>) screen).getMenu().getCarried();
-                if (!cursor.isEmpty() && in(mx, my, x, y, WIDTH, HEIGHT)) {
-                    gui.pose().pushPose();
-                    gui.pose().translate(0, 0, 250);
-                    gui.renderItem(cursor, mx - 8, my - 8);
-                    gui.renderItemDecorations(game.font, cursor, mx - 8, my - 8);
-                    gui.pose().popPose();
-                } else if (hovered != null) {
-                    var lines = new ArrayList<>(Screen.getTooltipFromItem(game, hovered.stack()));
-                    lines.add(Component.translatable("creative_backpack.stored", hovered.count().toString()));
-                    gui.renderTooltip(game.font, lines, hovered.stack().getTooltipImage(), mx, my);
-                }
-            } else {
-                gui.fill(buttonX, buttonY, buttonX + 17, buttonY + 17, 0xff6d6d6d);
-                gui.renderItem(new ItemStack(Items.CHEST), buttonX, buttonY);
-                if (in(mx, my, buttonX, buttonY, 17, 17))
-                    gui.renderTooltip(game.font, Component.translatable("key.creative_backpack.open"), mx, my);
+        buttonX = Math.clamp(left + menuWidth + GAP, 0, Math.max(0, screen.width - BUTTON));
+        buttonY = Math.clamp(top, 0, Math.max(0, screen.height - BUTTON));
+        // When the pair fills the viewport, put the toggle in the menu's top-right border.
+        if (buttonX < left + menuWidth) buttonY = Math.max(0, top - BUTTON - 1);
+        if (open(screen)) {
+            gui.pose().pushPose();
+            try {
+                gui.pose().translate(x, y, 0);
+                gui.pose().scale(scale, scale, 1);
+                catalog.render(gui, (int) Math.floor(localX(mx)), (int) Math.floor(localY(my)), 0);
+            } finally {
+                gui.pose().popPose();
             }
-        } finally {
-            gui.pose().popPose();
+        }
+        gui.fill(buttonX, buttonY, buttonX + BUTTON, buttonY + BUTTON,
+            open(screen) ? 0xffa9a9a9 : 0xff6d6d6d);
+        gui.renderItem(new ItemStack(Items.CHEST), buttonX, buttonY);
+        var cursor = ((AbstractContainerScreen<?>) screen).getMenu().getCarried();
+        if (open(screen) && covers(mx, my) && !cursor.isEmpty()) {
+            // Faded item compositing happens after the host renders its carried stack.
+            gui.pose().pushPose();
+            try {
+                gui.pose().translate(0, 0, 300);
+                gui.renderItem(cursor, mx - 8, my - 8);
+                gui.renderItemDecorations(game.font, cursor, mx - 8, my - 8);
+            } finally {
+                gui.pose().popPose();
+            }
+        } else if (cursor.isEmpty() && in(mx, my, buttonX, buttonY, BUTTON, BUTTON)) {
+            gui.renderTooltip(game.font, Component.translatable("key.creative_backpack.open"), mx, my);
         }
     }
 
     static BackpackRecipeFocus.Hit recipeFocus(Screen screen, double mx, double my) {
-        if (owner != screen || session == 0 || !supports(screen)
-            || !((AbstractContainerScreen<?>) screen).getMenu().getCarried().isEmpty()) return null;
-        int gx = x + 7, gy = y + 17;
-        if (!in(mx, my, gx, gy, COLS * SLOT, 4 * SLOT)) return null;
-        int col = (int) (mx - gx) / SLOT, row = (int) (my - gy) / SLOT;
-        int index = row * COLS + col;
-        return index >= items.size() ? null : new BackpackRecipeFocus.Hit(items.get(index).stack().copyWithCount(1),
-            gx + col * SLOT, gy + row * SLOT, SLOT);
+        if (!open(screen) || !supports(screen)) return null;
+        var hit = catalog.recipeFocus(localX(mx), localY(my));
+        return hit == null ? null : new BackpackRecipeFocus.Hit(hit.stack(),
+            x + (int) (hit.x() * scale), y + (int) (hit.y() * scale), Math.max(1, Math.round(hit.size() * scale)));
     }
 
-    public static boolean key(Screen screen, Slot hovered, int key, int scan) {
-        if (!supports(screen) || (screen.getFocused() != null && !(screen.getFocused() instanceof AbstractButton))) return false;
-        if (BackpackKey.OPEN_KEY.matches(key, scan)) {
+    public static boolean key(Screen screen, Slot hovered, int key, int scan, int modifiers) {
+        if (!supports(screen)) return false;
+        if (open(screen) && catalog.searchFocused()) {
+            if (key == GLFW.GLFW_KEY_ESCAPE) {
+                catalog.blurSearch();
+                return true;
+            }
+            if (catalog.keyPressed(key, scan, modifiers)) return true;
+            // Don't send letters/number-key swaps to the host while typing in the search.
+            if (key >= GLFW.GLFW_KEY_SPACE && key <= GLFW.GLFW_KEY_GRAVE_ACCENT) return true;
+        }
+        if (screen.getFocused() != null && !(screen.getFocused() instanceof AbstractButton)) return false;
+        if (BackpackKey.OPEN_KEY.matches(key, scan) || (open(screen) && key == GLFW.GLFW_KEY_ESCAPE)) {
             toggle(screen);
             return true;
         }
@@ -191,51 +215,56 @@ public final class BackpackPanel {
         if (stack.isEmpty() || !menu.getCarried().isEmpty()) return false;
         double mx = game.mouseHandler.xpos() * screen.width / game.getWindow().getScreenWidth();
         double my = game.mouseHandler.ypos() * screen.height / game.getWindow().getScreenHeight();
-        if (session != 0 && in(mx, my, x, y, WIDTH, HEIGHT)) return true;
-        BackpackKey.send(new Action(STASH_SLOT, owner == screen ? session : 0, menu.containerId,
+        if (open(screen) && covers(mx, my)) return true;
+        BackpackKey.send(new Action(STASH_SLOT, open(screen) ? catalog.session() : 0, menu.containerId,
             hovered.index, false, stack.copy()));
         return true;
     }
 
     public static boolean mouse(Screen screen, double mx, double my, int button) {
         if (!supports(screen)) return false;
-        if (owner != screen || session == 0) {
-            if (button == GLFW.GLFW_MOUSE_BUTTON_LEFT && in(mx, my, buttonX, buttonY, 17, 17)) {
-                capturedButton = button;
-                toggle(screen);
-                return true;
-            }
+        if (button == GLFW.GLFW_MOUSE_BUTTON_LEFT && in(mx, my, buttonX, buttonY, BUTTON, BUTTON)) {
+            capturedButton = button;
+            toggle(screen);
+            return true;
+        }
+        if (!open(screen)) return false;
+        if (!covers(mx, my)) {
+            catalog.blurSearch();
             return false;
         }
-        if (!in(mx, my, x, y, WIDTH, HEIGHT)) return false;
         capturedButton = button;
-        if (button == 0 && in(mx, my, x + WIDTH - 16, y, 16, 16)) {
-            close();
-            return true;
-        }
-        if (Util.getMillis() < waitUntil || (button != 0 && button != 1)) return true;
-        if (button == 0 && my >= y + 93) {
-            if (mx < x + 24 && page > 0) request(page - 1);
-            if (mx >= x + WIDTH - 24 && more && page < Integer.MAX_VALUE) request(page + 1);
-            return true;
-        }
-        if (in(mx, my, x + 7, y + 17, COLS * SLOT, 4 * SLOT)) {
-            var menu = ((AbstractContainerScreen<?>) screen).getMenu();
-            var cursor = menu.getCarried();
-            int cell = (int) (my - y - 17) / SLOT * COLS + (int) (mx - x - 7) / SLOT;
-            if (!cursor.isEmpty() || cell < items.size()) {
-                var stack = cursor.isEmpty() ? items.get(cell).stack() : cursor;
-                waitUntil = Util.getMillis() + 3000;
-                BackpackKey.send(new Action(cursor.isEmpty() ? PICK_UP : DEPOSIT_CURSOR, session, 0, button == 1, stack.copyWithCount(1)));
-            }
-        }
+        screen.setFocused(null);
+        catalog.mouseClicked(localX(mx), localY(my), button);
         return true;
     }
 
     public static boolean release(Screen screen, int button) {
         if (button != capturedButton) return false;
         capturedButton = -1;
+        if (open(screen)) catalog.mouseReleased(0, 0, button);
         return true;
+    }
+
+    public static boolean drag(Screen screen, double mx, double my, int button, double dx, double dy) {
+        if (!open(screen) || capturedButton != button) return false;
+        catalog.mouseDragged(localX(mx), localY(my), button, dx / scale, dy / scale);
+        return true;
+    }
+
+    public static boolean scroll(Screen screen, double mx, double my, double dx, double dy) {
+        return open(screen) && covers(mx, my) && catalog.mouseScrolled(localX(mx), localY(my), dx, dy);
+    }
+
+    public static boolean type(Screen screen, char c, int modifiers) {
+        return open(screen) && catalog.charTyped(c, modifiers);
+    }
+
+    private static double localX(double mx) { return (mx - x) / scale; }
+    private static double localY(double my) { return (my - y) / scale; }
+    private static boolean covers(double mx, double my) {
+        return in(localX(mx), localY(my), 0, -TAB_TOP,
+            BackpackScreen.WIDTH, BackpackScreen.HEIGHT + TAB_TOP + TAB_BOTTOM);
     }
 
     private static boolean in(double mx, double my, int x, int y, int w, int h) {
