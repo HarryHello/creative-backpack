@@ -361,7 +361,11 @@ public final class BackpackPanel {
             catalog.stashAt(localX(mx), localY(my));
             return true;
         }
-        return BackpackScreen.stashSlot(menu, hovered, open(screen) ? catalog.session() : 0);
+        // The loader's hovered slot comes from the previous render frame. Resolve again
+        // against the live layout so a mouse move immediately followed by G cannot
+        // target the catalog slot or the old hotbar position.
+        return BackpackScreen.stashSlot(menu, open(screen) ? hostSlot(mx, my) : hovered,
+            open(screen) ? catalog.session() : 0);
     }
 
     public static boolean mouse(Screen screen, double mx, double my, int button) {
