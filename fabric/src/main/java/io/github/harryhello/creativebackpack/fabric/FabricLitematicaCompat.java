@@ -10,9 +10,6 @@ import com.mojang.logging.LogUtils;
 import io.github.harryhello.creativebackpack.BackpackPackets.Action;
 import io.github.harryhello.creativebackpack.BackpackPackets.Stock;
 import net.fabricmc.api.ClientModInitializer;
-import net.fabricmc.fabric.api.client.command.v2.ClientCommandManager;
-import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
-import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.fabricmc.loader.api.FabricLoader;
@@ -21,7 +18,6 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.core.registries.BuiltInRegistries;
-import net.minecraft.network.chat.Component;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.GameType;
 import static io.github.harryhello.creativebackpack.BackpackPackets.*;
@@ -58,37 +54,28 @@ public final class FabricLitematicaCompat implements ClientModInitializer {
         } catch (IOException ex) {
             LogUtils.getLogger().warn("Could not read the Creative Backpack Litematica preference", ex);
         }
-        ClientCommandRegistrationCallback.EVENT.register((dispatcher, access) -> dispatcher.register(
-            ClientCommandManager.literal("creativebackpack_litematica")
-                .executes(ctx -> status(ctx.getSource()))
-                .then(ClientCommandManager.literal("on").executes(ctx -> set(ctx.getSource(), true)))
-                .then(ClientCommandManager.literal("off").executes(ctx -> set(ctx.getSource(), false)))
-                .then(ClientCommandManager.literal("status").executes(ctx -> status(ctx.getSource())))));
+        FabricBackpackClientRules.register();
         ClientTickEvents.END_CLIENT_TICK.register(FabricLitematicaCompat::tick);
     }
 
-    private static int status(FabricClientCommandSource source) {
-        source.sendFeedback(enabled
-            ? Component.translatableWithFallback("creative_backpack.compat.litematica.on",
-                "Litematica availability includes personal backpack stock. Withdraw it manually before building.")
-            : Component.translatableWithFallback("creative_backpack.compat.litematica.off",
-                "Litematica availability uses carried inventory only."));
-        return 1;
-    }
+    static boolean enabled() { return enabled; }
 
-    private static int set(FabricClientCommandSource source, boolean value) {
+    /** Both the local command and the config screen go through this setter. */
+    static boolean setEnabled(boolean value) {
+        boolean changed = enabled != value;
         enabled = value;
-        reset();
+        if (changed) {
+            reset();
+            refreshCurrentList(Minecraft.getInstance());
+        }
         try {
             Files.createDirectories(preference.getParent());
             Files.writeString(preference, value ? "on\n" : "off\n");
         } catch (IOException ex) {
             LogUtils.getLogger().warn("Could not save the Creative Backpack Litematica preference", ex);
-            source.sendError(Component.translatableWithFallback("creative_backpack.compat.litematica.unsaved",
-                "Changed for this session only; could not save the Litematica preference."));
+            return false;
         }
-        refreshCurrentList(Minecraft.getInstance());
-        return status(source);
+        return true;
     }
 
     private static boolean active(Minecraft game) {

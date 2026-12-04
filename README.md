@@ -279,10 +279,13 @@ The compatibility paths do not add their own hotkeys.
   than 1,024 distinct variants keeps its original order and reports the limit.
   Other sorters can opt into the display action via `BackpackPanel.sortIndependent`
   instead of trying to swap virtual items as though they were vanilla slots.
-- **Litematica (Fabric 1.21.1):** use `/creativebackpack_litematica on` (or
-  `off` / `status`) to include ordinary **personal** backpack stock in material
-  availability. Off by default. Server pack policy must allow direct access.
-  This does not withdraw materials or make placement use them automatically.
+- **Litematica (Fabric 1.21.1):** use
+  `/creativebackpack enable_litematica_read_backpack set true` (or `set false`).
+  Omit `set true` to check the current value. The same switch is under
+  **Mod Menu → Creative Backpack → Configure**. Off by default. The command and
+  switch save a client preference, not a server rule; only the subsequent query
+  for ordinary **personal** backpack stock goes to the server and still requires
+  direct access. This does not auto-withdraw items.
   Tweakeroo's equipment/hand restock, and other sorters' own shortcuts, are
   not installed by these integrations.
 

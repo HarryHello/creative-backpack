@@ -31,6 +31,9 @@
   "creative_backpack.independent.sort": "按种类和名称排序独立物品",
   "creative_backpack.independent.unsort": "恢复原来的物品顺序",
   "creative_backpack.independent.sort_limit": "独立物品变体太多，已保留原顺序。",
+  "creative_backpack.settings.litematica.on": "投影读取背包：开",
+  "creative_backpack.settings.litematica.off": "投影读取背包：关",
+  "creative_backpack.settings.litematica.hint": "在投影材料清单中计入个人背包库存。设置只保存在客户端，查询仍受服务端权限限制。",
   "creative_backpack.compat.litematica.on": "投影材料清单计入个人背包库存。建造前请手动取出材料。",
   "creative_backpack.compat.litematica.off": "投影材料清单仅计入随身物品栏。",
   "creative_backpack.compat.litematica.unsaved": "仅在本次会话生效，无法保存投影兼容设置。"

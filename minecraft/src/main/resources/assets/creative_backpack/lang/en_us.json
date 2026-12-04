@@ -31,6 +31,9 @@
   "creative_backpack.independent.sort": "Sort independent items by type and name",
   "creative_backpack.independent.unsort": "Restore original item order",
   "creative_backpack.independent.sort_limit": "Too many independent variants to sort; original order retained.",
+  "creative_backpack.settings.litematica.on": "Litematica reads backpack: ON",
+  "creative_backpack.settings.litematica.off": "Litematica reads backpack: OFF",
+  "creative_backpack.settings.litematica.hint": "Include personal backpack stock in Litematica’s material list. Saved on this client; server access rules still apply.",
   "creative_backpack.compat.litematica.on": "Litematica availability includes personal backpack stock. Withdraw it manually before building.",
   "creative_backpack.compat.litematica.off": "Litematica availability uses carried inventory only.",
   "creative_backpack.compat.litematica.unsaved": "Changed for this session only; could not save the Litematica preference."
