@@ -286,8 +286,25 @@ The compatibility paths do not add their own hotkeys.
   switch save a client preference, not a server rule; only the subsequent query
   for ordinary **personal** backpack stock goes to the server and still requires
   direct access. This does not auto-withdraw items.
-  Tweakeroo's equipment/hand restock, and other sorters' own shortcuts, are
-  not installed by these integrations.
+- **Automatic material fetch (Fabric 1.21.1):** supported for Litematica
+  0.19.61 Easy Place and Litematica Printer 3.5.0-sakura.7. Enable
+  `/creativebackpack enable_placement_backpack_fetch set true`.
+  Only when no matching block is carried, the server can withdraw up to one
+  legal stack from your personal backpack into an empty inventory slot.
+  Easy Place may need another click; Printer can retry on its next scan.
+  The backpack never sends a placement or changes the companion's checks.
+- **Tweakeroo (Fabric 0.21.61):** enable
+  `/creativebackpack enable_tweakeroo_backpack_restock set true` and
+  Tweakeroo's own hand-restock function. It refills a still-empty hand only
+  after the normal carried-inventory lookup fails. Only unmodified stackable
+  items qualify; pre-restock, tool swapping and elytra switching are not
+  included. Other sorters do not automatically gain virtual sorting shortcuts.
+- The two auto-fetch switches are also in **Mod Menu → Creative Backpack →
+  Configure**. Both default off, and a world or server admin must also set
+  `allowCompatAutoFetch=true` in `config/creative_backpack-server.properties`
+  and restart. The server setting authorizes a limited no-GUI withdrawal from
+  the player's personal backpack, not proof that a particular client mod made
+  the request. Packs with `allowDirectAccess=false` cannot use it.
 
 ## Build / verify
 

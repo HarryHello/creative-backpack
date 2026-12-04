@@ -11,7 +11,14 @@ public final class LitematicaMixinPlugin implements IMixinConfigPlugin {
     @Override public void onLoad(String pkg) {}
     @Override public String getRefMapperConfig() { return null; }
     @Override public boolean shouldApplyMixin(String targetClassName, String mixinClassName) {
-        return FabricLoader.getInstance().isModLoaded("litematica");
+        var litematica = FabricLoader.getInstance().getModContainer("litematica");
+        if (litematica.isEmpty()) return false;
+        if (mixinClassName.endsWith(".LitematicaEasyPlaceFetchMixin")) {
+            // Only the published release's exact invocation and local frame are supported.
+            return litematica.get().getMetadata().getVersion().getFriendlyString().equals("0.19.61")
+                && !FabricLoader.getInstance().isDevelopmentEnvironment();
+        }
+        return true;
     }
     @Override public void acceptTargets(Set<String> own, Set<String> others) {}
     @Override public List<String> getMixins() { return null; }

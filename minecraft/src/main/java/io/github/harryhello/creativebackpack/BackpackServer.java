@@ -25,6 +25,8 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.HexFormat;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.BlockItem;
+import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.level.GameType;
 import static io.github.harryhello.creativebackpack.BackpackPackets.*;
 
@@ -33,6 +35,7 @@ public final class BackpackServer {
     private static final AtomicLong NEXT_SESSION = new AtomicLong();
     private static final Map<ServerPlayer, Session> SESSIONS = Collections.synchronizedMap(new WeakHashMap<>());
     private static final Map<ServerPlayer, RecipeHint> RECIPE_HINTS = Collections.synchronizedMap(new WeakHashMap<>());
+    private static final Map<ServerPlayer, Integer> NEXT_COMPAT_FETCH = Collections.synchronizedMap(new WeakHashMap<>());
     private record RecipeHint(java.lang.ref.WeakReference<RecipeBookMenu<?, ?>> menu, BackpackId id) {}
 
     private static volatile Predicate<ServerPlayer> connected = player -> false;
@@ -340,6 +343,10 @@ public final class BackpackServer {
             }
             return;
         }
+        if (action.kind() == COMPAT_FETCH) {
+            compatFetch(player, action);
+            return;
+        }
         if (action.kind() == WORLD_PICK) {
             pickWorld(player, action);
             return;
@@ -456,6 +463,44 @@ public final class BackpackServer {
             menu.broadcastChanges();
         }
         notifyStock(player, session.id(), data, key, changed, true);
+    }
+
+    private static void compatFetch(ServerPlayer player, Action action) {
+        var id = BackpackId.personal(player.getUUID());
+        if (!BackpackPolicy.allowsCompatAutoFetch()
+            || !canUse(player, id, ignored -> true, player.inventoryMenu)
+            || !player.inventoryMenu.getCarried().isEmpty()) return;
+        var inventory = player.getInventory();
+        if (action.session() != 0 || action.menuId() != player.inventoryMenu.containerId
+            || action.slot() != inventory.selected || action.rightClick()) return;
+        int tick = player.getServer().getTickCount();
+        if (tick - NEXT_COMPAT_FETCH.getOrDefault(player, tick) < 0) return;
+        NEXT_COMPAT_FETCH.put(player, tick + 5);
+        var requested = action.stack();
+        boolean placement = action.query().equals("placement");
+        boolean restockMain = action.query().equals("main");
+        boolean restockOffhand = action.query().equals("offhand");
+        if (requested.isEmpty() || requested.getCount() != 1
+            || !placement && !restockMain && !restockOffhand
+            || placement && !(requested.getItem() instanceof BlockItem)
+            || !requested.getComponentsPatch().isEmpty() || !requested.isStackable()
+            || !requested.getItem().isEnabled(player.level().enabledFeatures())
+            || inventory.contains(requested)) return;
+        var key = new StackKey(requested);
+        if (key.individual()) return;
+        int slot = restockMain ? inventory.selected
+            : restockOffhand ? Inventory.SLOT_OFFHAND : inventory.getFreeSlot();
+        if (slot < 0 || !inventory.getItem(slot).isEmpty()) return;
+        var data = BackpackStorage.existing(player.getServer(), id);
+        if (data == null) return;
+        if (data.ledger(key).pickUp(key, requested.getMaxStackSize(), false, amount -> {
+            inventory.setItem(slot, key.stack(amount));
+            inventory.setChanged();
+            return amount;
+        }) > 0) {
+            player.inventoryMenu.broadcastChanges();
+            notifyStock(player, id, data, key, true, false);
+        }
     }
 
     private static void pickWorld(ServerPlayer player, Action action) {

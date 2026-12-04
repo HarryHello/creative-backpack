@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "creative_backpack",
-  "version": "0.1.0-alpha.19",
+  "version": "0.1.0-alpha.20",
   "name": "Creative Backpack",
   "description": "A creative-style catalog backed by your own survival inventory.",
   "license": "MIT",
@@ -11,7 +11,8 @@
     ],
     "client": [
       "io.github.harryhello.creativebackpack.fabric.FabricBackpackClient",
-      "io.github.harryhello.creativebackpack.fabric.FabricLitematicaCompat"
+      "io.github.harryhello.creativebackpack.fabric.FabricLitematicaCompat",
+      "io.github.harryhello.creativebackpack.fabric.FabricBackpackFetch"
     ],
     "modmenu": [
       "io.github.harryhello.creativebackpack.fabric.FabricBackpackConfig"
@@ -37,6 +38,8 @@
     "creative_backpack.mixins.json",
     "creative_backpack.itemscroller-wheel.mixins.json",
     "creative_backpack.itemscroller-sort.mixins.json",
-    "creative_backpack.litematica.mixins.json"
+    "creative_backpack.litematica.mixins.json",
+    { "config": "creative_backpack.tweakeroo-restock.mixins.json", "environment": "client" },
+    { "config": "creative_backpack.printer.mixins.json", "environment": "client" }
   ]
 }

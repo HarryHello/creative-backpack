@@ -54,7 +54,6 @@ public final class FabricLitematicaCompat implements ClientModInitializer {
         } catch (IOException ex) {
             LogUtils.getLogger().warn("Could not read the Creative Backpack Litematica preference", ex);
         }
-        FabricBackpackClientRules.register();
         ClientTickEvents.END_CLIENT_TICK.register(FabricLitematicaCompat::tick);
     }
 
