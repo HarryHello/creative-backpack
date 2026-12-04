@@ -1,6 +1,8 @@
 package io.github.harryhello.creativebackpack.fabric;
 
 import com.mojang.brigadier.arguments.BoolArgumentType;
+import com.mojang.brigadier.arguments.StringArgumentType;
+import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
 import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource;
 import net.minecraft.network.chat.ClickEvent;
@@ -19,6 +21,10 @@ final class FabricBackpackClientRules {
     static void register() {
         ClientCommandRegistrationCallback.EVENT.register((dispatcher, access) -> dispatcher.register(
             literal(ROOT).executes(ctx -> status(ctx.getSource()))
+                // Fabric turns this particular result into server fallthrough. Literal local rules win
+                // over the greedy argument, so their errors and settings always stay client-side.
+                .then(argument("server_arguments", StringArgumentType.greedyString())
+                    .executes(ctx -> { throw CommandSyntaxException.BUILT_IN_EXCEPTIONS.dispatcherUnknownCommand().create(); }))
                 .then(literal(READ_LITEMATICA).executes(ctx -> status(ctx.getSource()))
                     .then(literal("set").then(argument("value", BoolArgumentType.bool())
                         .executes(ctx -> set(ctx.getSource(), BoolArgumentType.getBool(ctx, "value"))))))));
