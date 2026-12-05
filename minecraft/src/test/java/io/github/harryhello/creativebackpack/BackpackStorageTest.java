@@ -35,6 +35,7 @@ public final class BackpackStorageTest {
             BackpackGesturesTest.verify();
             BackpackMatchingTransferTest.verify();
             verifyMultiSource(registries);
+            BackpackDebtTest.verify();
         } finally {
             try (var paths = Files.walk(directory)) {
                 for (Path path : paths.sorted(Comparator.reverseOrder()).toList()) Files.delete(path);

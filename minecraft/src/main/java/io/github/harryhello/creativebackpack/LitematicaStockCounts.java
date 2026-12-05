@@ -34,10 +34,14 @@ final class LitematicaStockCounts {
         // No substitute source: menu sessions, sidebars and shared IDs are wholly ignored.
         var bag = permitted ? BackpackStorage.existing(server, BackpackId.personal(player.getUUID())) : null;
         return new Stock(LITEMATICA_COUNTS_REPLY, action.session(), ItemStack.EMPTY,
-            bag == null ? "" : counts(bag, action.query()), permitted);
+            bag == null ? "" : counts(bag, action.query(), item -> !BackpackDebtPolicy.blocks(player, item)), permitted);
     }
 
     static String counts(BackpackStorage bag, String query) {
+        return counts(bag, query, item -> true);
+    }
+
+    private static String counts(BackpackStorage bag, String query, java.util.function.Predicate<net.minecraft.world.item.Item> usable) {
         StringBuilder reply = new StringBuilder();
         var ids = new LinkedHashSet<ResourceLocation>();
         for (String raw : query.split("\n", MAX_IDS + 1)) {
@@ -45,7 +49,7 @@ final class LitematicaStockCounts {
             ResourceLocation id = ResourceLocation.tryParse(raw);
             if (id == null || !id.toString().equals(raw) || !ids.add(id) || !BuiltInRegistries.ITEM.containsKey(id)) continue;
             var stack = BuiltInRegistries.ITEM.get(id).getDefaultInstance();
-            if (stack.isEmpty() || !stack.getComponentsPatch().isEmpty()) continue;
+            if (stack.isEmpty() || !stack.getComponentsPatch().isEmpty() || !usable.test(stack.getItem())) continue;
             var quantity = bag.ledger().count(new StackKey(stack));
             if (quantity.signum() > 0)
                 reply.append(id).append('=').append(quantity.min(MAX_COUNT).intValueExact()).append('\n');

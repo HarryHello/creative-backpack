@@ -128,6 +128,12 @@ final class MultiBackpackViews {
             send(player, session, STOCK, key.stack(1), count.toString(), false));
         send(player, session, VIEW_END, ItemStack.EMPTY, Integer.toString(session.destination), false);
         send(player, session, PAGE_CHANGED, ItemStack.EMPTY, "", false);
+        BackpackDebtPolicy.send(player, session.token);
+    }
+
+    static void refreshDebt(ServerPlayer player) {
+        var session = SESSIONS.get(player);
+        if (session != null && refresh(player, session)) BackpackDebtPolicy.send(player, session.token);
     }
 
     static Map<StackKey, BigInteger> aggregate(List<Visible> sources, boolean independent) {
@@ -222,6 +228,7 @@ final class MultiBackpackViews {
     private static void scrollTransfer(ServerPlayer player, Session session, Action action) {
         if (!BackpackScrollTransfer.allowed(player, session.menu, action)) return;
         var key = new StackKey(action.stack());
+        if (!action.rightClick() && BackpackDebtPolicy.blocks(player, key)) return;
         var changed = new java.util.LinkedHashSet<Visible>();
         boolean matching = action.kind() == SCROLL_MATCHING;
         var slots = matching ? BackpackMatchingTransfer.slots(player, session.menu, action.slot(), key)
@@ -260,6 +267,7 @@ final class MultiBackpackViews {
     private static void fillSlot(ServerPlayer player, Session session, Action action) {
         if (action.stack().isEmpty()) return;
         var key = new StackKey(action.stack());
+        if (BackpackDebtPolicy.blocks(player, key)) return;
         var fill = BackpackGestures.prepareFill(player, session.menu, action, key);
         if (fill == null) return;
         var plan = planWithdrawal(session.sources, key, fill.capacity());
@@ -282,7 +290,7 @@ final class MultiBackpackViews {
         var key = new StackKey(action.stack());
         var cursor = session.menu.getCarried();
         var changed = new ArrayList<Visible>();
-        if (action.kind() == PICK_UP && cursor.isEmpty()) {
+        if (action.kind() == PICK_UP && cursor.isEmpty() && !BackpackDebtPolicy.blocks(player, key)) {
             int wanted = action.rightClick() || key.individual() ? 1 : key.stack(1).getMaxStackSize();
             var plan = planWithdrawal(session.sources, key, wanted);
             // Loading a previously untouched table can fail; perform all reads before debiting any source.

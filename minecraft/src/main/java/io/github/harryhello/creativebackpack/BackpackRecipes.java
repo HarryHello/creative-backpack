@@ -34,9 +34,14 @@ public final class BackpackRecipes {
     }
 
     static TreeMap<Integer, Integer> materialBudget(BackpackInventory<StackKey> bag) {
+        return materialBudget(bag, key -> true);
+    }
+
+    static TreeMap<Integer, Integer> materialBudget(BackpackInventory<StackKey> bag,
+                                                    java.util.function.Predicate<StackKey> usable) {
         var result = new TreeMap<Integer, Integer>();
         for (var entry : bag.orderedEntries()) {
-            if (entry.getKey().individual()) continue;
+            if (entry.getKey().individual() || !usable.test(entry.getKey())) continue;
             int rawId = StackedContents.getStackingIndex(entry.getKey().stack(1));
             if (rawId > 0) result.put(rawId, entry.getValue().min(BUDGET_CAP).intValueExact());
         }
@@ -61,7 +66,7 @@ public final class BackpackRecipes {
         var inventory = player.getInventory();
         if (inputs.stream().anyMatch(slot -> !slot.getItem().isEmpty())) {
             if (!matches(menu, recipe)) return false; // vanilla handles a different occupied recipe
-            var targets = repeatPlacement(inputs, inventory, bag, craftAll);
+            var targets = repeatPlacement(inputs, inventory, bag, craftAll, key -> !BackpackDebtPolicy.blocks(player, key));
             return !targets.isEmpty() && apply(player, menu, access, targets, bag, true);
         }
         var vanilla = new StackedContents();
@@ -74,7 +79,7 @@ public final class BackpackRecipes {
             if (stack.isEmpty() || new StackKey(stack).individual()) continue;
             available.accountStack(stack);
         }
-        addBudget(available, materialBudget(bag));
+        addBudget(available, materialBudget(bag, key -> !BackpackDebtPolicy.blocks(player, key)));
         var targets = freshTargets(menu, recipe, craftAll, available);
         return !targets.isEmpty() && apply(player, menu, access, targets, bag, false);
     }
@@ -118,7 +123,8 @@ public final class BackpackRecipes {
 
     private static ArrayList<Target> repeatPlacement(List<Slot> inputs,
                                                      Inventory inventory,
-                                                     BackpackInventory<StackKey> bag, boolean craftAll) {
+                                                     BackpackInventory<StackKey> bag, boolean craftAll,
+                                                     java.util.function.Predicate<StackKey> usable) {
         var populated = inputs.stream().filter(Slot::hasItem).toList();
         if (populated.isEmpty() || populated.stream().anyMatch(slot -> new StackKey(slot.getItem()).individual()))
             return new ArrayList<>();
@@ -130,7 +136,7 @@ public final class BackpackRecipes {
         }
         if (min >= limit) return new ArrayList<>();
         var atHand = inventoryCounts(inventory);
-        int amount = repeatAmount(populated, atHand, bag, craftAll, min + 1, limit);
+        int amount = repeatAmount(populated, atHand, bag, craftAll, min + 1, limit, usable);
         var targets = new ArrayList<Target>();
         if (amount != 0) {
             for (var slot : populated) {
@@ -143,6 +149,12 @@ public final class BackpackRecipes {
     // Find the largest complete placement without taking anything until every exact ingredient fits.
     static int repeatAmount(List<Slot> populated, Map<StackKey, Integer> atHand,
                             BackpackInventory<StackKey> bag, boolean craftAll, int low, int high) {
+        return repeatAmount(populated, atHand, bag, craftAll, low, high, key -> true);
+    }
+
+    private static int repeatAmount(List<Slot> populated, Map<StackKey, Integer> atHand,
+                                    BackpackInventory<StackKey> bag, boolean craftAll, int low, int high,
+                                    java.util.function.Predicate<StackKey> usable) {
         int best = 0;
         if (!craftAll) high = low;
         while (low <= high) {
@@ -152,8 +164,11 @@ public final class BackpackRecipes {
                 var stack = slot.getItem();
                 needed.merge(new StackKey(stack), Math.max(0, candidate - stack.getCount()), Integer::sum);
             }
-            boolean enough = needed.entrySet().stream().allMatch(entry -> bag.count(entry.getKey()).compareTo(
-                BigInteger.valueOf(Math.max(0, entry.getValue() - atHand.getOrDefault(entry.getKey(), 0)))) >= 0);
+            boolean enough = needed.entrySet().stream().allMatch(entry -> {
+                int shortage = entry.getValue() - atHand.getOrDefault(entry.getKey(), 0);
+                return shortage <= 0 || usable.test(entry.getKey())
+                    && bag.count(entry.getKey()).compareTo(BigInteger.valueOf(shortage)) >= 0;
+            });
             if (enough) {
                 best = candidate;
                 low = candidate + 1;
@@ -181,7 +196,7 @@ public final class BackpackRecipes {
         for (var need : needed.entrySet()) {
             int amount = Math.max(0, need.getValue() - atHand.getOrDefault(need.getKey(), 0));
             if (amount == 0) continue;
-            if (bag.count(need.getKey()).compareTo(BigInteger.valueOf(amount)) < 0) return false;
+            if (BackpackDebtPolicy.blocks(player, need.getKey()) || bag.count(need.getKey()).compareTo(BigInteger.valueOf(amount)) < 0) return false;
             fromBag.put(need.getKey(), amount);
         }
         if (!topUp && fromBag.isEmpty()) return false;

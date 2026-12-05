@@ -51,6 +51,10 @@ public final class BackpackScreen extends InventoryScreen {
     private long nextLookup, detailExpires;
     private final FadedItemLayer fadedItems = new FadedItemLayer();
     private final Map<StackKey, BigInteger> counts = new LinkedHashMap<>();
+    private record DebtLabel(String amount, String compact) {}
+    private final Map<net.minecraft.world.item.Item, DebtLabel> debts = new LinkedHashMap<>();
+
+    private DebtLabel debt(StackKey key) { return debts.get(key.stack(1).getItem()); }
     private final List<CreativeModeTab[]> pages = new ArrayList<>();
     private List<CreativeModeTab> groups = List.of();
     private List<StackKey> items = List.of();
@@ -397,6 +401,19 @@ public final class BackpackScreen extends InventoryScreen {
                 resetStash(false);
                 return;
             }
+            case DEBT_RESET -> {
+                catalogDirty |= !debts.isEmpty();
+                debts.clear();
+                return;
+            }
+            case DEBT_ITEM -> {
+                if (!message.stack().isEmpty() && !message.count().isEmpty()) {
+                    String amount = message.count();
+                    String compact = amount.indexOf('e') >= 0 ? amount : StockCountLabel.format(new BigInteger(amount));
+                    catalogDirty |= debts.put(message.stack().getItem(), new DebtLabel(amount, "-" + compact)) == null;
+                }
+                return;
+            }
             case STOCK -> {}
             default -> { return; }
         }
@@ -425,6 +442,7 @@ public final class BackpackScreen extends InventoryScreen {
                 for (var item : BuiltInRegistries.ITEM)
                     if (item.isEnabled(minecraft.level.enabledFeatures())) add(index, item.getDefaultInstance(), query);
                 counts.keySet().forEach(key -> add(index, key.stack(1), query));
+                debts.keySet().forEach(item -> add(index, item.getDefaultInstance(), query));
             } else {
                 var ids = new java.util.HashSet<net.minecraft.world.item.Item>();
                 for (var stack : current.getDisplayItems()) {
@@ -599,6 +617,17 @@ public final class BackpackScreen extends InventoryScreen {
                     gui.drawString(font, number, -labelWidth, -font.lineHeight, 0xffffffff);
                     gui.pose().popPose();
                 }
+                var due = debts.get(stack.getItem());
+                if (due != null) {
+                    String label = due.compact();
+                    int labelWidth = font.width(label);
+                    float scale = Math.min(1f, 16f / (labelWidth + 1));
+                    gui.pose().pushPose();
+                    gui.pose().translate(x + 17f, y, 221f);
+                    gui.pose().scale(scale, scale, 1f);
+                    gui.drawString(font, label, -labelWidth, 0, 0xffff5555);
+                    gui.pose().popPose();
+                }
                 if (hit) { hovered = stack; hoveredCount = independent ? null : count; hoveredStock = key; }
             }
             if (hit) renderSlotHighlight(gui, x, y, 0);
@@ -632,10 +661,13 @@ public final class BackpackScreen extends InventoryScreen {
             gui.renderComponentTooltip(font, List.of(targetLabel(),
                 Component.translatable("creative_backpack.view.cycle")), mx, my);
         } else if (cursor.isEmpty() && !hovered.isEmpty()) {
-            if (hoveredCount == null && (!multi || hoveredStock == null)) gui.renderTooltip(font, hovered, mx, my);
+            var due = hoveredStock == null ? null : debts.get(hovered.getItem());
+            if (due == null && hoveredCount == null && (!multi || hoveredStock == null)) gui.renderTooltip(font, hovered, mx, my);
             else {
                 var info = new ArrayList<>(getTooltipFromContainerItem(hovered));
                 if (hoveredCount != null) info.add(Component.translatable("creative_backpack.stored", hoveredCount.toString()));
+                if (due != null) info.add(Component.translatable("creative_backpack.debt.blocked", due.amount())
+                    .withStyle(net.minecraft.ChatFormatting.RED));
                 if (multi && hoveredStock != null && (hoveredCount == null || hoveredCount.signum() > 0))
                     appendBreakdown(info, hoveredStock);
                 gui.renderTooltip(font, info, hovered.getTooltipImage(), mx, my);
@@ -666,7 +698,7 @@ public final class BackpackScreen extends InventoryScreen {
             if (source.extract()) extractable = extractable.add(entry.getValue());
             else hasReadOnly = true;
         }
-        if (hasReadOnly) tooltip.add(Component.translatable("creative_backpack.view.takeable", extractable.toString()));
+        if (hasReadOnly) tooltip.add(Component.translatable("creative_backpack.view.takeable", (debt(key) == null ? extractable : BigInteger.ZERO).toString()));
     }
 
     private void renderFadedCatalogItems(GuiGraphics gui, int left, int top) {
@@ -758,7 +790,7 @@ public final class BackpackScreen extends InventoryScreen {
         int cell = (int) (my - gy) / SLOT * COLS + (int) (mx - gx) / SLOT;
         var key = catalogEntry(cell);
         if (key == null) return false;
-        if (out && !independentCell(cell) && !counts.containsKey(key)) return true;
+        if (out && (debt(key) != null || !independentCell(cell) && !counts.containsKey(key))) return true;
         BackpackKey.send(new Action(matching ? SCROLL_MATCHING : SCROLL_TRANSFER, session, activeMenu().containerId, -1, !out, key.stack(1)));
         return true;
     }
@@ -782,7 +814,7 @@ public final class BackpackScreen extends InventoryScreen {
         if (catalogDirty) rebuild(false);
         int i = (int) (my - gy) / SLOT * COLS + (int) (mx - gx) / SLOT;
         var key = catalogEntry(i);
-        return key == null || !independentCell(i) && !counts.containsKey(key) ? ItemStack.EMPTY : key.stack(1);
+        return key == null || debt(key) != null || !independentCell(i) && !counts.containsKey(key) ? ItemStack.EMPTY : key.stack(1);
     }
 
     Slot middleTarget(double mx, double my) {
@@ -853,7 +885,7 @@ public final class BackpackScreen extends InventoryScreen {
             var key = catalogEntry(i);
             if (!BackpackKey.canTransfer()) return true;
             if (!cursor.isEmpty()) sendStockAction(DEPOSIT_CURSOR, 0, button == 1, cursor);
-            else if (key != null && (independentCell(i) || counts.containsKey(key))) sendStockAction(PICK_UP, 0, button == 1, key.stack(1));
+            else if (key != null && debt(key) == null && (independentCell(i) || counts.containsKey(key))) sendStockAction(PICK_UP, 0, button == 1, key.stack(1));
             return true;
         }
         if (in(mx, my, gx, y + hotbarY() - 1, COLS * SLOT, SLOT)) {

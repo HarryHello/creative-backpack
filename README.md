@@ -342,3 +342,27 @@ ordinary and modded stacks, check two distinct damaged tools, fill all 36
 inventory slots and verify a withdrawal still goes to the cursor, then relaunch and check the saved counts.
 Repeat with a mod that adds a custom creative tab on each loader. For dedicated
 servers confirm the host and client use matching mod builds.
+
+### Optional item debt integration
+
+Register one server-side `BackpackDebt` provider during add-on initialization.
+The provider owns persistence and the policy that assigns per-player balances
+by registered item type (all component variants of the same item share that
+balance). Creative Backpack ships no ledger and does nothing without a
+provider. Only the affected player's open view receives their balances. Call
+`BackpackDebt.refresh(player)` on the server thread after any changes outside
+the pickup callback.
+
+While an item has a positive debt, its balance is displayed separately, and
+the player's Creative Backpack withdrawals and backpack-funded recipe-book
+use are blocked, including in shared views. An eligible item-entity pickup
+offers only the smaller of the debt and the stack count to the provider.
+The provider commits the repayment and returns the consumed amount; the
+backpack shrinks the real stack and passes the remainder to the usual pickup
+path. This operates before, and independently of, the normal automatic
+pickup setting and never credits the paid items to backpack stock.
+
+The provider must not mutate the item entity or inventory, nor throw after
+committing a repayment. Player-wide restrictions on vanilla operations,
+loans, and non-player automation remain add-on responsibilities. Depositing
+from the cursor or a slot is not a repayment.

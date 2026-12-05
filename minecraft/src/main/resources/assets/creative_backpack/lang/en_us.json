@@ -4,6 +4,7 @@
   "creative_backpack.inventory": "Inventory • click to deposit",
   "creative_backpack.all": "All items",
   "creative_backpack.stored": "Stored: %s",
+  "creative_backpack.debt.blocked": "Debt: %s (backpack withdrawal locked)",
   "key.creative_backpack.open": "Open Creative Backpack",
   "key.categories.creative_backpack": "Creative Backpack",
   "creative_backpack.unavailable": "Backpack not found or its save could not be read",

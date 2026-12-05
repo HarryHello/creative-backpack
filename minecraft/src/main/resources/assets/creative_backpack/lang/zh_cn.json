@@ -4,6 +4,7 @@
   "creative_backpack.inventory": "物品栏 • 点击存入",
   "creative_backpack.all": "全部物品",
   "creative_backpack.stored": "库存：%s",
+  "creative_backpack.debt.blocked": "欠款：%s（背包暂不可取用）",
   "key.creative_backpack.open": "打开创造背包",
   "key.categories.creative_backpack": "创造背包",
   "creative_backpack.unavailable": "背包不存在，或存档无法读取",

@@ -183,7 +183,15 @@ public final class BackpackServer {
             transport.accept(player, new Stock(STOCK, token, key.stack(1), count.toString(), false)));
         CatalogStock.maxBooks(player.registryAccess(), data, (key, count) ->
             transport.accept(player, new Stock(STOCK, token, key.stack(1), count.toString(), false)));
+        BackpackDebtPolicy.send(player, token);
         return true;
+    }
+
+    static void refreshDebt(ServerPlayer player) {
+        var session = SESSIONS.get(player);
+        if (session != null && !session.data().deleted() && canUse(player, session.id(), session.guard(), session.menu()))
+            BackpackDebtPolicy.send(player, session.token());
+        MultiBackpackViews.refreshDebt(player);
     }
 
     private static boolean canUse(ServerPlayer player, BackpackId id, Predicate<ServerPlayer> guard,
@@ -210,8 +218,11 @@ public final class BackpackServer {
 
     /** Called inside the real pickup after vanilla/the loader has granted access. */
     public static boolean tryAutoPickup(ServerPlayer player, ItemStack stack) {
-        if (stack.isEmpty() || player.gameMode.getGameModeForPlayer() != GameType.SURVIVAL
-            || !player.isAlive() || !BackpackPolicy.allowsAutoPickup(player)) return false;
+        if (stack.isEmpty() || player.isSpectator() || !player.isAlive()) return false;
+        if (BackpackDebtPolicy.applyPickup(player, stack)) refreshDebt(player);
+        if (stack.isEmpty()) return true;
+        if (player.gameMode.getGameModeForPlayer() != GameType.SURVIVAL || !BackpackPolicy.allowsAutoPickup(player))
+            return false;
         var key = new StackKey(stack);
         if (key.individual()) return false;
         var id = BackpackId.personal(player.getUUID());
@@ -311,7 +322,7 @@ public final class BackpackServer {
         StringBuilder entries = new StringBuilder();
         if (access != null && BackpackRecipes.supports(menu)) {
             RECIPE_HINTS.put(player, new RecipeHint(new java.lang.ref.WeakReference<>(menu), access.id()));
-            BackpackRecipes.materialBudget(access.data().ledger()).forEach((id, count) ->
+            BackpackRecipes.materialBudget(access.data().ledger(), key -> !BackpackDebtPolicy.blocks(player, key)).forEach((id, count) ->
                 entries.append(id).append(':').append(count).append(';'));
         } else RECIPE_HINTS.remove(player);
         String fingerprint;
@@ -399,6 +410,10 @@ public final class BackpackServer {
         var data = session.data();
         if (action.stack().isEmpty()) return;
         var key = new StackKey(action.stack());
+        if (BackpackPackets.withdraws(action) && BackpackDebtPolicy.blocks(player, key)) {
+            transport.accept(player, new Stock(VIEW_ACK, session.token(), ItemStack.EMPTY, "", false));
+            return;
+        }
         if (action.kind() == SCROLL_MATCHING) {
             if (!BackpackScrollTransfer.allowed(player, menu, action)) return;
             var slots = BackpackMatchingTransfer.slots(player, menu, action.slot(), key);
@@ -509,7 +524,7 @@ public final class BackpackServer {
             || !requested.getItem().isEnabled(player.level().enabledFeatures())
             || inventory.contains(requested)) return;
         var key = new StackKey(requested);
-        if (key.individual()) return;
+        if (key.individual() || BackpackDebtPolicy.blocks(player, key)) return;
         int slot = restockMain ? inventory.selected
             : restockOffhand ? Inventory.SLOT_OFFHAND : inventory.getFreeSlot();
         if (slot < 0 || !inventory.getItem(slot).isEmpty()) return;
@@ -531,7 +546,7 @@ public final class BackpackServer {
             || action.session() != 0 || !BackpackPolicy.allowsDirectAccess()
             || !canUse(player, id, ignored -> true, player.inventoryMenu)) return;
         var key = BackpackGestures.pickWorldKey(player, action.stack());
-        if (key == null) return;
+        if (key == null || BackpackDebtPolicy.blocks(player, key)) return;
         var server = player.serverLevel().getServer();
         var data = BackpackStorage.existing(server, id);
         if (data == null || data.count(key).signum() <= 0) return;
