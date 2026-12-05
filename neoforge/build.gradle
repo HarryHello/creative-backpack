@@ -1,0 +1,10 @@
+plugins {
+    id 'java-library'
+    id 'net.neoforged.moddev' version '2.0.78'
+}
+apply from: '../minecraft/java-common.gradle'
+
+neoForge {
+    version = '21.1.172'
+    mods { creative_backpack { sourceSet sourceSets.main } }
+}

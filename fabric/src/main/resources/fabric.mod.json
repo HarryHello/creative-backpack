@@ -1,0 +1,45 @@
+{
+  "schemaVersion": 1,
+  "id": "creative_backpack",
+  "version": "0.1.0-alpha.22",
+  "name": "Creative Backpack",
+  "description": "A creative-style catalog backed by your own survival inventory.",
+  "license": "MIT",
+  "entrypoints": {
+    "main": [
+      "io.github.harryhello.creativebackpack.fabric.FabricBackpack"
+    ],
+    "client": [
+      "io.github.harryhello.creativebackpack.fabric.FabricBackpackClient",
+      "io.github.harryhello.creativebackpack.fabric.FabricLitematicaCompat",
+      "io.github.harryhello.creativebackpack.fabric.FabricBackpackFetch"
+    ],
+    "modmenu": [
+      "io.github.harryhello.creativebackpack.fabric.FabricBackpackConfig"
+    ],
+    "jei_mod_plugin": [
+      "io.github.harryhello.creativebackpack.client.compat.BackpackJeiPlugin"
+    ],
+    "rei_client": [
+      "io.github.harryhello.creativebackpack.client.compat.BackpackReiPlugin"
+    ],
+    "emi": [
+      "io.github.harryhello.creativebackpack.client.compat.BackpackEmiPlugin"
+    ]
+  },
+  "depends": {
+    "fabricloader": ">=0.16.14",
+    "fabric-api": "*",
+    "minecraft": "1.21.1",
+    "java": ">=21"
+  },
+  "accessWidener": "creative_backpack.accesswidener",
+  "mixins": [
+    "creative_backpack.mixins.json",
+    "creative_backpack.itemscroller-wheel.mixins.json",
+    "creative_backpack.itemscroller-sort.mixins.json",
+    "creative_backpack.litematica.mixins.json",
+    { "config": "creative_backpack.tweakeroo-restock.mixins.json", "environment": "client" },
+    { "config": "creative_backpack.printer.mixins.json", "environment": "client" }
+  ]
+}

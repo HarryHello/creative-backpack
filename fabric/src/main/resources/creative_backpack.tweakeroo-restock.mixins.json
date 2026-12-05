@@ -1,0 +1,7 @@
+{
+  "required": false,
+  "package": "io.github.harryhello.creativebackpack.fabric.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "plugin": "io.github.harryhello.creativebackpack.fabric.mixin.TweakerooRestockMixinPlugin",
+  "client": ["TweakerooRestockMixin"]
+}

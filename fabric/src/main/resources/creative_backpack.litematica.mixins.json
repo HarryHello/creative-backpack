@@ -1,0 +1,8 @@
+{
+  "required": false,
+  "minVersion": "0.8",
+  "compatibilityLevel": "JAVA_21",
+  "package": "io.github.harryhello.creativebackpack.fabric.mixin",
+  "plugin": "io.github.harryhello.creativebackpack.fabric.mixin.LitematicaMixinPlugin",
+  "client": ["LitematicaMaterialListEntryMixin", "LitematicaEasyPlaceFetchMixin"]
+}

@@ -1,0 +1,30 @@
+plugins { id 'fabric-loom' version '1.8.13' }
+apply from: '../minecraft/java-common.gradle'
+
+dependencies {
+    minecraft 'com.mojang:minecraft:1.21.1'
+    mappings loom.officialMojangMappings()
+    modImplementation 'net.fabricmc:fabric-loader:0.16.14'
+    modImplementation 'net.fabricmc.fabric-api:fabric-api:0.116.7+1.21.1'
+}
+
+sourceSets.test.java.srcDir '../minecraft/src/test/java'
+def verifyShardStorage = tasks.register('verifyShardStorage', JavaExec) {
+    dependsOn tasks.named('testClasses')
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'io.github.harryhello.creativebackpack.BackpackStorageTest'
+    javaLauncher = javaToolchains.launcherFor(java.toolchain)
+    workingDir = layout.buildDirectory.dir('storage-smoke').get().asFile
+    doFirst { workingDir.mkdirs() }
+}
+tasks.named('check') { dependsOn verifyShardStorage }
+
+loom { accessWidenerPath = file('src/main/resources/creative_backpack.accesswidener') }
+
+repositories {
+    maven {
+        url 'https://maven.terraformersmc.com/releases/'
+        content { includeGroup 'com.terraformersmc' }
+    }
+}
+dependencies { modCompileOnly 'com.terraformersmc:modmenu:11.0.3' }

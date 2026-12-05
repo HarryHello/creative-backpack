@@ -1,0 +1,33 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "compatibilityLevel": "JAVA_21",
+  "package": "io.github.harryhello.creativebackpack.mixin",
+  "mixins": [
+    "ItemEntityPickupMixin",
+    "BackpackCommandsMixin",
+    "BackpackStorageLifecycleMixin",
+    "BackpackCommandAliasesMixin",
+    "ServerPlaceRecipeMixin",
+    "BackpackMenuOverflowMixin",
+    "BackpackInventoryOverflowMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 0
+  },
+  "client": [
+    "RecipeBookComponentMixin",
+    "ContainerScreenLayout",
+    "ScreenWidgetAccess",
+    "BackpackSidebarScreenMixin",
+    "BackpackSidebarDragMixin",
+    "BackpackSidebarMouseMixin",
+    "BackpackSidebarKeyboardMixin",
+    "BackpackWorldPickMixin",
+    "BackpackChestSlotPosition",
+    "BackpackChestScreenMixin",
+    "BackpackChestLabelsMixin",
+    "BackpackChestHudMixin",
+    "BackpackInventoryModeMixin"
+  ]
+}

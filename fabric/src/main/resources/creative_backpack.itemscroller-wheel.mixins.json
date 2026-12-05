@@ -1,0 +1,7 @@
+{
+  "required": false,
+  "minVersion": "0.8",
+  "compatibilityLevel": "JAVA_21",
+  "package": "io.github.harryhello.creativebackpack.fabric.mixin",
+  "client": ["ItemScrollerWheelMixin"]
+}
